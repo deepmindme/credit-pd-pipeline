@@ -96,8 +96,8 @@ jobs:
           cache: pip
           cache-dependency-path: requirements*.txt
       - run: pip install -r requirements.txt
-      - name: Загрузка модели, эталонного профиля и тестовой выборки
-        run: dvc pull prepare train evaluate
+      - name: Загрузка моделей (бустинг и ONNX), эталонного профиля и тестовой выборки
+        run: dvc pull prepare train evaluate export_onnx optimize
 
       - name: Сборка и запуск контейнера
         run: ./scripts/docker_build_run.sh

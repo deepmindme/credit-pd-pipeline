@@ -1,0 +1,12 @@
+{
+  "model": "mlp_fe",
+  "roc_auc": 0.7741,
+  "gini": 0.5482,
+  "ks": 0.4165,
+  "pr_auc": 0.543,
+  "brier": 0.137,
+  "precision": 0.5269,
+  "recall": 0.54,
+  "f1": 0.5333,
+  "threshold": 0.3239
+}

@@ -2,6 +2,11 @@
 
 Локально: uvicorn src.api.app:app --reload
 Документация Swagger: http://127.0.0.1:8000/docs
+
+Модель выбирается переменными окружения:
+  MODEL_BACKEND=sklearn (по умолчанию) — пайплайн sklearn из MODEL_PATH;
+  MODEL_BACKEND=onnx — нейросеть в ONNX Runtime из ONNX_MODEL_PATH
+  (рядом должен лежать preprocessor.joblib).
 """
 
 import logging
@@ -24,17 +29,30 @@ from src.models.predict import DEFAULT_MODEL_PATH, LoadedModel, load_model
 logger = logging.getLogger("uvicorn.error")
 
 
+def load_configured_model():
+    backend = os.getenv("MODEL_BACKEND", "sklearn")
+    if backend == "onnx":
+        # Импорт здесь, чтобы sklearn-сервису не был нужен onnxruntime.
+        from src.nn.runtime import DEFAULT_ONNX_PATH, load_onnx_model
+
+        path = Path(os.getenv("ONNX_MODEL_PATH", DEFAULT_ONNX_PATH))
+        return load_onnx_model(path), path
+    if backend != "sklearn":
+        raise ValueError(f"Неизвестный MODEL_BACKEND: {backend}")
+    path = Path(os.getenv("MODEL_PATH", DEFAULT_MODEL_PATH))
+    return load_model(path), path
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    model_path = Path(os.getenv("MODEL_PATH", DEFAULT_MODEL_PATH))
     try:
-        app.state.model = load_model(model_path)
+        app.state.model, model_path = load_configured_model()
         logger.info("Модель загружена из %s", model_path)
-    except FileNotFoundError:
+    except FileNotFoundError as err:
         # Сервис всё равно поднимается: /health честно покажет, что модели нет,
         # а /predict вернёт 503 вместо падения контейнера.
         app.state.model = None
-        logger.error("Файл модели не найден: %s (выполните dvc pull)", model_path)
+        logger.error("Файл модели не найден: %s (выполните dvc pull)", err.filename or err)
     yield
 
 
@@ -57,6 +75,8 @@ def model_version(model: LoadedModel) -> str:
     meta = model.meta
     if not meta:
         return "unknown"
+    if "variant" in meta:  # ONNX: mlp_fe-fp32, mlp_fe-int8_dynamic, ...
+        return f"{meta.get('experiment')}-{meta['variant']}"
     return f"{meta.get('experiment')}-v{meta.get('registered_version')}"
 
 

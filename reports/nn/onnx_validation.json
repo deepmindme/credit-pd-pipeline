@@ -1,0 +1,42 @@
+{
+  "model": "models/nn/mlp.onnx",
+  "variant": "fp32",
+  "graph": {
+    "opset": 18,
+    "input": {
+      "name": "raw_features",
+      "shape": [
+        "batch",
+        23
+      ]
+    },
+    "output": {
+      "name": "default_probability",
+      "shape": [
+        "batch"
+      ]
+    },
+    "ok": true
+  },
+  "n_rows": 5993,
+  "features_max_abs_diff": 9.5367431640625e-07,
+  "max_abs_diff": 1.7881393432617188e-07,
+  "mean_abs_diff": 2.75301936769573e-08,
+  "class_agreement": 1.0,
+  "roc_auc_reference": 0.7740908778009069,
+  "roc_auc_onnx": 0.7740909585966872,
+  "batch_invariance_max_diff": 0.0,
+  "tolerances": {
+    "atol": 1e-05,
+    "min_agreement": 1.0,
+    "max_auc_drop": 0.0001
+  },
+  "checks": {
+    "graph": true,
+    "max_abs_diff": true,
+    "class_agreement": true,
+    "roc_auc_drop": true,
+    "batch_invariance": true
+  },
+  "passed": true
+}

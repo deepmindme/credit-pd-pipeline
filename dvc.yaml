@@ -85,3 +85,97 @@ stages:
           title: ROC-кривая на test
           x_label: False Positive Rate
           y_label: True Positive Rate
+
+  train_nn:
+    cmd: python -m src.nn.train
+    deps:
+      - src/config.py
+      - src/features/build_features.py
+      - src/models/pipeline.py
+      - src/models/metrics.py
+      - src/nn/model.py
+      - src/nn/preprocessing.py
+      - src/nn/train.py
+      - data/processed/train.csv
+      - data/processed/test.csv
+    params:
+      - seed
+      - features
+      - mlflow
+      - nn.cv_folds
+      - nn.val_size
+      - nn.lr
+      - nn.weight_decay
+      - nn.batch_size
+      - nn.max_epochs
+      - nn.patience
+      - nn.grid
+    outs:
+      - models/nn/preprocessor.joblib
+      - models/nn/mlp.pt
+      - models/nn/nn_meta.json
+      - reports/nn/cv_results.csv:
+          cache: false
+      - reports/nn/learning_curve.png:
+          cache: false
+      - reports/nn/figures:
+          cache: false
+    metrics:
+      - reports/nn/metrics.json:
+          cache: false
+
+  export_onnx:
+    cmd: python -m src.nn.export_onnx
+    deps:
+      - src/nn/encoder.py
+      - src/nn/model.py
+      - src/nn/export_onnx.py
+      - src/nn/validate_onnx.py
+      - src/nn/runtime.py
+      - models/nn/mlp.pt
+      - models/nn/preprocessor.joblib
+      - models/nn/nn_meta.json
+      - data/processed/test.csv
+    params:
+      - mlflow
+    outs:
+      - models/nn/mlp.onnx
+    metrics:
+      - reports/nn/onnx_validation.json:
+          cache: false
+
+  optimize:
+    cmd: python -m src.nn.optimize
+    deps:
+      - src/nn/optimize.py
+      - src/nn/model.py
+      - src/nn/encoder.py
+      - src/nn/export_onnx.py
+      - src/nn/validate_onnx.py
+      - src/nn/runtime.py
+      - models/nn/mlp.onnx
+      - models/nn/mlp.pt
+      - models/nn/preprocessor.joblib
+      - data/processed/train.csv
+      - data/processed/test.csv
+    params:
+      - seed
+      - nn.val_size
+      - nn.lr
+      - nn.weight_decay
+      - nn.batch_size
+      - nn.patience
+      - nn.optimize
+    outs:
+      - models/nn/mlp_int8_dynamic.onnx
+      - models/nn/mlp_int8_static.onnx
+      - models/nn/mlp_pruned.onnx
+      - models/nn/mlp_pruned.pt
+      - models/nn/mlp_pruned_int8.onnx
+      - reports/nn/optimization.csv:
+          cache: false
+      - reports/nn/pruning_sweep.csv:
+          cache: false
+    metrics:
+      - reports/nn/optimization.json:
+          cache: false

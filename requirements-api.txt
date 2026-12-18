@@ -10,3 +10,5 @@ numpy==2.4.6
 pandas==3.1.0
 joblib==1.6.0
 PyYAML==6.0.3
+# Нейросеть в ONNX (MODEL_BACKEND=onnx), torch для инференса не нужен.
+onnxruntime==1.32.0

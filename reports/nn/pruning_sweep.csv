@@ -1,0 +1,4 @@
+prune_ratio,hidden,n_params,val_roc_auc_before_finetune,val_roc_auc,test_roc_auc,test_brier,finetune_epochs
+0.25,96x48,9121,0.7974,0.7989,0.7745,0.1368,23
+0.5,64x32,5057,0.7871,0.7981,0.7725,0.1412,19
+0.75,32x16,2017,0.7522,0.7966,0.7685,0.1405,53
