@@ -12,6 +12,8 @@ concurrency:
 env:
   PYTHON_VERSION: "3.11"
   MLFLOW_DISABLE_AGENT_HINT: "1"
+  # Только для torch и только через --index-url (см. комментарий в requirements.txt).
+  TORCH_INDEX: https://download.pytorch.org/whl/cpu
 
 jobs:
   lint:
@@ -38,7 +40,10 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
           cache-dependency-path: requirements*.txt
-      - run: pip install -r requirements-dev.txt
+      - name: Зависимости (torch — CPU-сборка из индекса PyTorch)
+        run: |
+          pip install --no-deps --index-url "$TORCH_INDEX" "$(grep '^torch==' requirements.txt)"
+          pip install -r requirements-dev.txt
 
       - name: Загрузка датасета из DVC remote
         run: dvc pull data/raw/UCI_Credit_Card.csv
@@ -68,7 +73,10 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
           cache-dependency-path: requirements*.txt
-      - run: pip install -r requirements.txt
+      - name: Зависимости (torch — CPU-сборка из индекса PyTorch)
+        run: |
+          pip install --no-deps --index-url "$TORCH_INDEX" "$(grep '^torch==' requirements.txt)"
+          pip install -r requirements.txt
       - name: Загрузка данных и моделей
         run: dvc pull
       # Падает, если код, параметры или данные поменяли без `dvc repro`,
@@ -95,7 +103,10 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
           cache-dependency-path: requirements*.txt
-      - run: pip install -r requirements.txt
+      - name: Зависимости (torch — CPU-сборка из индекса PyTorch)
+        run: |
+          pip install --no-deps --index-url "$TORCH_INDEX" "$(grep '^torch==' requirements.txt)"
+          pip install -r requirements.txt
       - name: Загрузка моделей (бустинг и ONNX), эталонного профиля и тестовой выборки
         run: dvc pull prepare train evaluate export_onnx optimize
 
