@@ -63,7 +63,9 @@
 │   ├── raw/                      # исходный CSV (под DVC, в git только .dvc-файл)
 │   ├── processed/                # train/test после prepare (выход DVC)
 │   └── expectations/             # suite Great Expectations в JSON
+├── docs/benchmark.md             # нейросеть, ONNX, квантизация, бенчмарки CPU/GPU
 ├── models/                       # model.joblib, метаданные, эталон для PSI (выходы DVC)
+│   └── nn/                       # сеть: mlp.pt, mlp*.onnx, препроцессор (выходы DVC)
 ├── notebooks/
 │   ├── 01_eda.ipynb              # разведочный анализ и обоснование признаков
 │   └── 02_experiments_analysis.ipynb  # разбор экспериментов из MLflow
@@ -71,6 +73,8 @@
 │   ├── figures/                  # ROC, PR, матрица ошибок, распределение скоров
 │   ├── eda/, mlflow/             # графики EDA, скриншоты MLflow UI и графики анализа
 │   ├── monitoring/               # отчёты PSI для двух сценариев
+│   ├── nn/                       # метрики сети, проверка ONNX, сравнение оптимизаций
+│   ├── benchmark/                # замеры инференса и нагрузочного теста, графики
 │   ├── metrics.json              # финальные метрики (dvc metrics show)
 │   └── experiments.csv           # сводка всех экспериментов
 ├── scripts/
@@ -81,9 +85,11 @@
 │   ├── data/                     # make_dataset.py, validation.py
 │   ├── features/                 # build_features.py (трансформер для Pipeline)
 │   ├── models/                   # pipeline, experiments, train, evaluate, predict, metrics
+│   ├── nn/                       # MLP, энкодер признаков на torch, экспорт и проверка ONNX
+│   ├── benchmark/                # бенчмарк инференса, нагрузочный тест (Locust)
 │   ├── api/                      # FastAPI: app.py, schemas.py
 │   └── monitoring/               # drift.py (PSI), simulate_traffic.py
-├── tests/                        # 81 тест pytest
+├── tests/                        # 96 тестов pytest
 ├── dvc.yaml, dvc.lock, params.yaml
 ├── Dockerfile, Makefile, pyproject.toml, .flake8
 └── requirements.txt, requirements-api.txt, requirements-dev.txt
@@ -101,8 +107,8 @@ python3.11 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 
 dvc pull          # датасет, train/test, обученная модель (~6 МБ, без регистрации)
-pytest            # 81 тест
-dvc repro         # пересобрать всё с нуля: ~4 минуты на 12-ядерном ноутбуке
+pytest            # 96 тестов
+dvc repro         # пересобрать всё с нуля: ~7 минут на 12-ядерном ноутбуке
 ```
 
 Частые команды собраны в [`Makefile`](Makefile): `make validate`, `make repro`, `make test`,
@@ -246,7 +252,9 @@ data/raw/UCI_Credit_Card.csv.dvc
 
 ## API
 
-FastAPI-сервис ([`src/api/app.py`](src/api/app.py)), Swagger UI на `/docs`.
+FastAPI-сервис ([`src/api/app.py`](src/api/app.py)), Swagger UI на `/docs`. По умолчанию
+сервис отдаёт прогнозы бустинга; с `MODEL_BACKEND=onnx` — нейросети в ONNX Runtime
+(путь к файлу задаёт `ONNX_MODEL_PATH`, см. раздел «Нейросеть и ONNX»).
 
 | Метод | Путь | Что делает |
 |---|---|---|
@@ -341,13 +349,44 @@ python -m src.monitoring.simulate_traffic --scenario drift --fail-on-drift   # �
 
 ## Тесты
 
-81 тест в [`tests/`](tests): очистка и сплит данных, каждый новый признак на вручную
+96 тестов в [`tests/`](tests): очистка и сплит данных, каждый новый признак на вручную
 посчитанных примерах, правила GE на 14 видах аномалий, метрики (включая KS и связь Gini с AUC),
 пайплайн (обработка пропусков и новых кодов, соответствие пространств поиска параметрам
 пайплайна), PSI и API (валидные и невалидные запросы, батч, сервис без модели). Есть и
 интеграционный тест обучения: маленький эксперимент проходит весь путь до MLflow (метрики,
 артефакты, вложенные runs, загрузка залогированной модели) во временном хранилище. Тесты API
 используют маленькую модель, обученную прямо в фикстуре, и не зависят от DVC.
+
+Для нейросети ([`tests/test_nn.py`](tests/test_nn.py)) проверяется, что энкодер признаков на
+torch совпадает с sklearn (включая незнакомые коды и возраст вне бинов), что ONNX-модель
+проходит проверку конвертации, а модель с чужими весами её не проходит, что квантизация и
+pruning сохраняют интерфейс, и что API работает с `MODEL_BACKEND=onnx`.
+
+## Нейросеть и ONNX
+
+Вторая часть проекта — подготовка модели к промышленной эксплуатации. Подробный отчёт с
+методикой и всеми таблицами: [`docs/benchmark.md`](docs/benchmark.md).
+
+- **Модель.** MLP на PyTorch (128 → 64, BatchNorm, Dropout 0.3) на тех же признаках, что и
+  бустинг, плюс логарифм денежных сумм. CV ROC-AUC 0.784 ± 0.009, на test 0.774 — на 0.005
+  ниже бустинга, поэтому champion остаётся прежним, а сеть зарегистрирована в MLflow как
+  `challenger`.
+- **ONNX.** В граф перенесена не только сеть, но и весь препроцессинг: модель принимает 23
+  сырых поля и сразу отдаёт PD, в сервисе не нужны ни torch, ни pickle-файлы. Проверка
+  [`src/nn/validate_onnx.py`](src/nn/validate_onnx.py) сравнивает ONNX с исходной моделью
+  (sklearn + PyTorch): max |Δp| = 1.8·10⁻⁷, классы совпадают у всех 5 993 клиентов test.
+- **Оптимизация.** Динамическая INT8-квантизация уменьшает файл с 73.8 до 29.9 КБ при ROC-AUC
+  −0.0001; структурный pruning 50% нейронов ускоряет пакетный скоринг на x86 на 58%, но
+  ухудшает калибровку (Brier 0.141 против 0.137).
+- **Скорость.** Одиночная заявка: 0.46 мс у ONNX против 15.9 мс у бустинга на 2 vCPU в облаке.
+  Под с 1 vCPU держит 1 176 RPS против 179 у бустинга. GPU (T4, L4) на одиночных заявках
+  медленнее CPU и выигрывает только на батчах от тысяч клиентов.
+
+```bash
+dvc repro train_nn export_onnx optimize                     # сеть, ONNX, оптимизация
+MODEL_BACKEND=onnx uvicorn src.api.app:app --port 8000      # API на нейросети
+python -m src.benchmark.inference --tag my_pc --threads 1   # бенчмарк на своей машине
+```
 
 ## Ограничения и что можно улучшить
 

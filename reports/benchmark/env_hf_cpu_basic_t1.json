@@ -1,0 +1,15 @@
+{
+  "cpu": "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz",
+  "logical_cores": 16,
+  "platform": "Linux-6.12.120-145.218.amzn2023.x86_64-x86_64-with-glibc2.41",
+  "python": "3.11.18",
+  "device": "cpu",
+  "threads": 1,
+  "torch": "2.16.0+cu132",
+  "onnxruntime": "1.32.0",
+  "ort_providers": [
+    "AzureExecutionProvider",
+    "CPUExecutionProvider"
+  ],
+  "sklearn": "1.9.1"
+}

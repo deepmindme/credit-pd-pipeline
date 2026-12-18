@@ -1,0 +1,16 @@
+{
+  "cpu": "Apple M4 Pro",
+  "logical_cores": 12,
+  "platform": "macOS-27.2.1-arm64-arm-64bit",
+  "python": "3.11.15",
+  "device": "cpu",
+  "threads": "default",
+  "torch": "2.16.0",
+  "onnxruntime": "1.32.0",
+  "ort_providers": [
+    "CoreMLExecutionProvider",
+    "AzureExecutionProvider",
+    "CPUExecutionProvider"
+  ],
+  "sklearn": "1.9.1"
+}
