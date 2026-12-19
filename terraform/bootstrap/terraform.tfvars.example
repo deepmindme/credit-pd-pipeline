@@ -1,0 +1,7 @@
+# Скопировать в terraform.tfvars и подставить свои значения.
+
+cloud_id  = "b1gxxxxxxxxxxxxxxxxx"
+folder_id = "b1gxxxxxxxxxxxxxxxxx"
+
+# Свой ID: yc iam user-account get <логин> --format json | jq -r .id
+terraform_operators = ["userAccount:ajexxxxxxxxxxxxxxxxx"]

@@ -1,0 +1,19 @@
+# Скопировать в terraform.tfvars и подставить свои значения.
+# terraform.tfvars в git не попадает (см. terraform/.gitignore).
+
+cloud_id  = "b1gxxxxxxxxxxxxxxxxx"
+folder_id = "b1gxxxxxxxxxxxxxxxxx"
+
+# Свой внешний адрес: curl -s https://ifconfig.me
+allowed_cidrs = ["203.0.113.10/32"]
+
+master_public_ip = true
+k8s_version      = "1.35"
+
+# GPU-группа: включать после одобрения квоты на GPU.
+gpu_enabled     = false
+gpu_platform_id = "standard-v3-t4"
+
+extra_labels = {
+  owner = "student"
+}

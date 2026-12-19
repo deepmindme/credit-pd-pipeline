@@ -1,0 +1,19 @@
+# Рабочие каталоги и state: state содержит секреты и в git не хранится.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+
+# Значения переменных и настройки backend у каждого свои; в git только примеры.
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+backend.hcl
+
+# Локальные настройки CLI (зеркала провайдеров, токены).
+.terraformrc
+terraform.rc
+
+# .terraform.lock.hcl коммитится: он фиксирует версии и хеши провайдеров.

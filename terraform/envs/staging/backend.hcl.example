@@ -1,0 +1,13 @@
+# Скопировать в backend.hcl и подставить выходы корня bootstrap:
+#   terraform -chdir=../../bootstrap output -raw backend_config
+# Затем: terraform init -backend-config=backend.hcl
+
+# endpoints здесь перекрывает весь блок endpoints из versions.tf, поэтому s3
+# указан ещё раз.
+
+bucket = "credit-pd-tfstate-b1gxxxxxxxxxxxxxxxxx"
+
+endpoints = {
+  s3       = "https://storage.yandexcloud.net"
+  dynamodb = "https://docapi.serverless.yandexcloud.net/ru-central1/b1gxxxxxxxxxxxxxxxxx/etnxxxxxxxxxxxxxxxxx"
+}
