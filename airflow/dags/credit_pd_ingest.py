@@ -28,23 +28,41 @@ from credit_pd.common import DEFAULT_ARGS, RAW_CSV, RAW_DATA, TAGS, execution_mo
 logger = logging.getLogger(__name__)
 
 # Новая выгрузка берётся только из data/incoming/: шаблон параметра не
-# пропускает подкаталоги и "..", а realpath ловит символические ссылки наружу.
-VALIDATE_COMMAND = """\
-test -f "{{ params.source }}" || { echo "Нет файла {{ params.source }}" >&2; exit 1; }
-case "$(realpath "{{ params.source }}")" in
+# пропускает подкаталоги и "..", символические ссылки отклоняются, а realpath
+# подтверждает, что файл действительно внутри каталога. Исходный файл
+# читается ровно один раз — копируется в staging, и дальше (валидация,
+# регистрация) используется только эта копия и её SHA-256. Так файл нельзя
+# подменить между проверкой и регистрацией: это разные задачи.
+STAGED = "reports/ingest/staged.csv"
+VALIDATE_COMMAND = f"""\
+src="{{{{ params.source }}}}"
+test -f "$src" || {{ echo "Нет файла $src" >&2; exit 1; }}
+test ! -L "$src" || {{ echo "Символические ссылки не принимаются: $src" >&2; exit 1; }}
+case "$(realpath "$src")" in
   "$(realpath data/incoming)"/*) ;;
   *) echo "Файл должен лежать в data/incoming/" >&2; exit 1 ;;
 esac
-python -m src.data.validation "{{ params.source }}" --report reports/ingest/validation.json"""
+mkdir -p reports/ingest
+cp -- "$src" {STAGED}
+python -c 'import hashlib; print(hashlib.sha256(open("{STAGED}", "rb").read()).hexdigest())' \
+  > {STAGED}.sha256
+python -m src.data.validation {STAGED} --report reports/ingest/validation.json"""
 
 # cmp вместо сравнения хэшей: dvc add на неизменённом файле ничего не меняет,
 # но так в XCom честно видно, были ли данные новыми.
 REGISTER_COMMAND = f"""\
+python - <<'PY'
+import hashlib, sys
+expected = open("{STAGED}.sha256").read().strip()
+actual = hashlib.sha256(open("{STAGED}", "rb").read()).hexdigest()
+if actual != expected:
+    sys.exit("staging-копия изменилась после валидации, регистрация отменена")
+PY
 before=$(python -c 'import yaml; print(yaml.safe_load(open("{RAW_CSV}.dvc"))["outs"][0]["md5"])')
-if cmp -s "{{{{ params.source }}}}" {RAW_CSV}; then
+if cmp -s {STAGED} {RAW_CSV}; then
   changed=false
 else
-  cp "{{{{ params.source }}}}" {RAW_CSV}
+  cp {STAGED} {RAW_CSV}
   dvc add {RAW_CSV}
   changed=true
 fi

@@ -28,3 +28,6 @@ k8s/overlays/*/frontend-users.htpasswd
 
 # HTML-отчёты Evidently (~5 МБ каждый) — артефакты CI, в git только сводка
 reports/drift/*.html
+
+# Рабочие файлы DAG приёма данных (staging-копия выгрузки, отчёт проверки)
+reports/ingest/
