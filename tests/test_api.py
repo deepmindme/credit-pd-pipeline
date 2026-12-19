@@ -1,3 +1,6 @@
+import subprocess
+import sys
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -35,9 +38,10 @@ def test_predict_returns_class_and_probability(client):
     response = client.post("/predict", json=EXAMPLE_CLIENT)
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"default_prediction", "default_probability", "threshold"}
+    assert set(body) == {"default_prediction", "default_probability", "threshold", "model_version"}
     assert 0 <= body["default_probability"] <= 1
     assert body["default_prediction"] == int(body["default_probability"] >= body["threshold"])
+    assert body["model_version"] == "test_model-v1"
 
 
 @pytest.mark.parametrize(
@@ -80,3 +84,40 @@ def test_service_without_model(client_without_model):
     assert health.status_code == 503
     assert health.json()["model_loaded"] is False
     assert client_without_model.post("/predict", json=EXAMPLE_CLIENT).status_code == 503
+
+
+def test_metrics_count_predictions(client):
+    client.post("/predict", json=EXAMPLE_CLIENT)
+    text = client.get("/metrics").text
+    assert 'pd_predictions_total{model_version="test_model-v1"' in text
+    assert 'http_requests_total{handler="/predict",method="POST",status="200"}' in text
+    assert "pd_model_loaded 1.0" in text
+
+
+def test_request_id_is_returned(client):
+    response = client.post("/predict", json=EXAMPLE_CLIENT, headers={"X-Request-ID": "abc-1"})
+    assert response.headers["X-Request-ID"] == "abc-1"
+    assert client.get("/health").headers["X-Request-ID"]
+
+
+def test_api_key_is_checked(client, monkeypatch):
+    monkeypatch.setenv("API_KEY", "secret-key")
+    assert client.post("/predict", json=EXAMPLE_CLIENT).status_code == 401
+    wrong = client.post("/predict", json=EXAMPLE_CLIENT, headers={"X-API-Key": "nope"})
+    assert wrong.status_code == 401
+    ok = client.post("/predict", json=EXAMPLE_CLIENT, headers={"X-API-Key": "secret-key"})
+    assert ok.status_code == 200
+    # Служебные эндпоинты доступны без ключа: их дёргают пробы и Prometheus.
+    assert client.get("/health").status_code == 200
+
+
+def test_onnx_path_does_not_import_pandas():
+    # Образ api-onnx собирается без pandas и sklearn, поэтому модули, через
+    # которые проходит ONNX-бэкенд, не должны тянуть их при импорте.
+    code = (
+        "import sys; import src.api.app, src.nn.runtime; "
+        "bad = {'pandas', 'sklearn', 'torch'} & set(sys.modules); "
+        "assert not bad, bad"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

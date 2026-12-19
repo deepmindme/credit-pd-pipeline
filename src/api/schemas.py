@@ -72,6 +72,7 @@ class PredictionResponse(BaseModel):
     default_prediction: int = Field(description="1 — ожидается дефолт в следующем месяце")
     default_probability: float = Field(description="Оценка вероятности дефолта (PD)")
     threshold: float = Field(description="Порог, по которому PD переводится в класс")
+    model_version: str = Field(description="Версия модели, которая дала ответ (важно при A/B)")
 
 
 class BatchRequest(BaseModel):

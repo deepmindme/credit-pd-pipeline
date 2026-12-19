@@ -7,18 +7,27 @@
 
 Порог, имя эксперимента и вариант модели (fp32, int8, ...) записаны в
 метаданные ONNX-файла при экспорте, так что файл модели самодостаточен.
+
+pandas импортируется только внутри методов для DataFrame (бенчмарки,
+скрипты): API работает через predict_features, и образу api-onnx pandas
+не нужен.
 """
+
+from __future__ import annotations
 
 import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import onnxruntime as ort
-import pandas as pd
 
 from src.config import RAW_FEATURES, resolve
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 NN_DIR = resolve("models/nn")
 DEFAULT_ONNX_PATH = NN_DIR / "mlp.onnx"
@@ -58,6 +67,8 @@ class OnnxPDModel:
         return self.predict_features(X[RAW_FEATURES].to_numpy(dtype=np.float32))
 
     def predict(self, X: pd.DataFrame) -> pd.DataFrame:
+        import pandas as pd
+
         proba = self.predict_proba(X)
         return pd.DataFrame(
             {
