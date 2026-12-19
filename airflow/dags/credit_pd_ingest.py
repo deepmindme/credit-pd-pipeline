@@ -2,7 +2,7 @@
 ### Приём новой выгрузки данных
 
 Запускается вручную или через REST API, когда источник положил новую выгрузку
-(параметр `source` — путь к CSV относительно корня репозитория):
+(параметр `source` — CSV в каталоге data/incoming/):
 
 ```
 airflow dags trigger credit_pd_ingest -c '{"source": "data/incoming/UCI_Credit_Card.csv"}'
@@ -27,8 +27,14 @@ from credit_pd.common import DEFAULT_ARGS, RAW_CSV, RAW_DATA, TAGS, execution_mo
 
 logger = logging.getLogger(__name__)
 
+# Новая выгрузка берётся только из data/incoming/: шаблон параметра не
+# пропускает подкаталоги и "..", а realpath ловит символические ссылки наружу.
 VALIDATE_COMMAND = """\
 test -f "{{ params.source }}" || { echo "Нет файла {{ params.source }}" >&2; exit 1; }
+case "$(realpath "{{ params.source }}")" in
+  "$(realpath data/incoming)"/*) ;;
+  *) echo "Файл должен лежать в data/incoming/" >&2; exit 1 ;;
+esac
 python -m src.data.validation "{{ params.source }}" --report reports/ingest/validation.json"""
 
 # cmp вместо сравнения хэшей: dvc add на неизменённом файле ничего не меняет,
@@ -64,12 +70,13 @@ with DAG(
     dagrun_timeout=timedelta(minutes=30),
     default_args=DEFAULT_ARGS,
     params={
-        # Шаблон пути не даёт протащить в команду кавычки и ; через conf.
+        # Шаблон не даёт протащить в команду кавычки и ; через conf и не
+        # выпускает путь за пределы data/incoming/ (ни подкаталогов, ни "..").
         "source": Param(
             "data/incoming/UCI_Credit_Card.csv",
             type="string",
-            pattern=r"^[A-Za-z0-9_./-]+\.csv$",
-            description="CSV с новой выгрузкой, путь от корня репозитория",
+            pattern=r"^data/incoming/[A-Za-z0-9_-]+\.csv$",
+            description="CSV с новой выгрузкой в data/incoming/",
         ),
     },
     tags=[*TAGS, "data"],

@@ -197,3 +197,21 @@ def test_trigger_reason(monkeypatch):
     by_cron = describe(dag_run=SimpleNamespace(run_type="scheduled"), triggering_asset_events={})
     assert by_cron["reason"] == "schedule"
     assert describe(dag_run=SimpleNamespace(run_type="manual"))["reason"] == "manual"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../secrets.csv",
+        "/etc/passwd.csv",
+        "data/incoming/../../x.csv",
+        "data/raw/UCI_Credit_Card.csv",
+    ],
+)
+def test_ingest_source_is_restricted_to_incoming(path, monkeypatch):
+    from airflow.sdk.definitions.param import ParamValidationError
+
+    param = load_dags(monkeypatch, "local")["credit_pd_ingest"].params.get_param("source")
+    with pytest.raises(ParamValidationError):
+        param.resolve(path)
+    assert param.resolve("data/incoming/new_batch.csv") == "data/incoming/new_batch.csv"
