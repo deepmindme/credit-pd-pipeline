@@ -36,9 +36,12 @@ from src.monitoring.scenarios import apply_drift  # noqa: E402
 logger = logging.getLogger(__name__)
 
 
-def send_batches(api_url: str, df: pd.DataFrame, batch_size: int) -> pd.DataFrame:
+def send_batches(
+    api_url: str, df: pd.DataFrame, batch_size: int, headers: dict | None = None
+) -> pd.DataFrame:
     results = []
     with requests.Session() as session:
+        session.headers.update(headers or {})
         for start in range(0, len(df), batch_size):
             chunk = df.iloc[start : start + batch_size]
             payload = {"clients": chunk[RAW_FEATURES].to_dict(orient="records")}
@@ -71,6 +74,11 @@ def main() -> int:
     parser.add_argument("--data", type=Path, default=resolve("data/processed/test.csv"))
     parser.add_argument("--profile", type=Path, default=resolve("models/reference_profile.json"))
     parser.add_argument("--scenario", choices=["baseline", "drift"], default="baseline")
+    parser.add_argument("--api-key", help="значение X-API-Key, если API его требует")
+    parser.add_argument(
+        "--host-header",
+        help="заголовок Host при обращении через Traefik, например api.staging.credit-pd.local",
+    )
     parser.add_argument("--n-samples", type=int, default=2000)
     parser.add_argument("--batch-size", type=int, default=200)
     parser.add_argument("--seed", type=int, default=42)
@@ -89,7 +97,12 @@ def main() -> int:
         data = apply_drift(data, args.seed)
 
     logger.info("Отправляем %d клиентов в %s (сценарий %s)", len(data), args.api_url, args.scenario)
-    predictions = send_batches(args.api_url, data, args.batch_size)
+    headers = {}
+    if args.api_key:
+        headers["X-API-Key"] = args.api_key
+    if args.host_header:
+        headers["Host"] = args.host_header
+    predictions = send_batches(args.api_url, data, args.batch_size, headers)
     scores = predictions["default_probability"].to_numpy()
 
     report = drift_report(profile, data[RAW_FEATURES], scores)

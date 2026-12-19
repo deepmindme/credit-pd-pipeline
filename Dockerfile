@@ -65,6 +65,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     METRICS_PORT=8001
 # Фиксированный UID: в Kubernetes securityContext требует runAsNonRoot.
 RUN useradd --create-home --uid 10001 appuser
+# pip, setuptools и wheel базового образа в рантайме не нужны, а trivy
+# находит в них уязвимости (wheel, вендоренный в setuptools jaraco.context).
+RUN python -m pip uninstall -y -q pip setuptools wheel
 WORKDIR /app
 COPY params.yaml .
 COPY src/__init__.py src/config.py src/

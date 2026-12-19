@@ -1,3 +1,15 @@
+# Пайплайн: проверки -> сборка образов -> деплой в staging -> мониторинг -> деплой в prod.
+#
+#   1. lint, test, dvc, security, iac, drift — качество кода, данных, зависимостей,
+#      инфраструктурного кода и задания мониторинга дрифта;
+#   2. build — образы api-onnx, api-sklearn, frontend, trainer, drift-monitor,
+#      сканирование trivy, публикация в GHCR (только main);
+#   3. deploy-staging — эфемерный кластер kind в раннере, тот же сценарий, что
+#      scripts/kind_up.sh; smoke-тест обеих моделей, автооткат при ошибке,
+#      проверка дрифта и 5xx на тестовом трафике после деплоя;
+#   4. monitor — отчёт Evidently (дрифт данных и деградация качества);
+#   5. deploy-prod — environment production с ручным подтверждением; кластер из
+#      terraform/envs/prod, kubeconfig в секрете KUBE_CONFIG_PROD.
 name: CI/CD
 
 on:
@@ -9,19 +21,26 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   PYTHON_VERSION: "3.11"
   MLFLOW_DISABLE_AGENT_HINT: "1"
   # Только для torch и только через --index-url (см. комментарий в requirements.txt).
   TORCH_INDEX: https://download.pytorch.org/whl/cpu
+  REGISTRY: ghcr.io/${{ github.repository }}
+  # Публикуем образы и деплоим только из main, PR лишь собирают и проверяют.
+  IS_RELEASE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
 
 jobs:
+  # ----------------------------------------------------------------- проверки
   lint:
-    name: Линтинг (black, flake8)
+    name: Линтинг (black, flake8, shellcheck)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - run: pip install black==26.10.1 flake8==7.4.1
@@ -29,13 +48,15 @@ jobs:
         run: black --check --diff .
       - name: flake8
         run: flake8 .
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
 
   test:
     name: Валидация данных и тесты
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -44,21 +65,17 @@ jobs:
         run: |
           pip install --no-deps --index-url "$TORCH_INDEX" "$(grep '^torch==' requirements.txt)"
           pip install -r requirements-dev.txt
-
       - name: Загрузка датасета из DVC remote
         run: dvc pull data/raw/UCI_Credit_Card.csv
-
       - name: Валидация данных (Great Expectations)
         run: |
           python -m src.data.validation data/raw/UCI_Credit_Card.csv \
             --report reports/validation_raw.json
-
       - name: Unit-тесты (pytest)
         run: pytest --cov --cov-report=term-missing
-
       - name: Отчёт валидации
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: validation-report
           path: reports/validation_raw.json
@@ -67,8 +84,8 @@ jobs:
     name: DVC-пайплайн актуален
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -92,60 +109,313 @@ jobs:
       - name: Метрики модели
         run: dvc metrics show
 
-  docker:
-    name: Docker, API и мониторинг дрифта
-    needs: [lint, test, dvc]
+  security:
+    name: Безопасность (bandit, pip-audit, trivy)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install bandit==1.9.4 pip-audit==2.10.1
+      - name: bandit — уязвимые конструкции в коде (medium и выше)
+        run: bandit -r src frontend -ll
+      # Версии закреплены, поэтому проверяем сами файлы требований, без
+      # установки и разрешения зависимостей.
+      - name: pip-audit — известные уязвимости в зависимостях
+        run: |
+          for f in requirements.txt requirements-dev.txt requirements-monitoring.txt frontend/requirements.txt; do
+            echo "== $f"
+            pip-audit -r "$f" --disable-pip --no-deps --progress-spinner off
+          done
+      - name: trivy — секреты и уязвимости в репозитории
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: trivy — ошибки конфигурации (Dockerfile, Kubernetes, Terraform, Helm values)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+  iac:
+    name: Terraform, манифесты, правила алертов
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install PyYAML==6.0.3
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.16.6
+      - name: terraform fmt
+        run: terraform fmt -recursive -check terraform/
+      # Без backend и учётных данных: проверяются синтаксис, типы и ссылки
+      # между модулями по схемам провайдеров. plan/apply в CI не запускаются.
+      - name: terraform validate
+        run: |
+          for root in bootstrap envs/staging envs/prod; do
+            echo "== $root"
+            terraform -chdir="terraform/$root" init -backend=false -input=false
+            terraform -chdir="terraform/$root" validate
+          done
+      - name: kustomize + kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz \
+            | tar xz kubeconform
+          for env in staging prod; do
+            cp "k8s/overlays/$env/secrets.env.example" "k8s/overlays/$env/secrets.env"
+            # Заглушка только для сборки манифестов: $apr1$ — литерал, не переменная.
+            # shellcheck disable=SC2016
+            echo 'ci:$apr1$ci$ci' > "k8s/overlays/$env/frontend-users.htpasswd"
+            kubectl kustomize "k8s/overlays/$env" > "/tmp/$env.yaml"
+            ./kubeconform -strict -summary -kubernetes-version 1.35.0 \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+              "/tmp/$env.yaml"
+          done
+          kubectl kustomize monitoring > /tmp/monitoring.yaml
+          ./kubeconform -strict -summary /tmp/monitoring.yaml
+      - name: promtool — правила Prometheus
+        run: |
+          python -c "import yaml; d = yaml.safe_load(open('k8s/components/monitoring/prometheusrule.yaml')); yaml.safe_dump({'groups': d['spec']['groups']}, open('/tmp/rules.yml', 'w'), allow_unicode=True)"
+          docker run --rm -v /tmp/rules.yml:/rules.yml:ro --entrypoint promtool \
+            prom/prometheus:v3.9.1 check rules /rules.yml
+
+  drift:
+    name: Задание мониторинга дрифта (Evidently)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-monitoring.txt
+      # Своё окружение: Evidently 0.7 несовместим с pandas 3 (requirements-monitoring.txt).
+      - run: pip install -r requirements-monitoring.txt dvc==3.67.1
+      - name: Данные и модель champion
+        run: dvc pull prepare train evaluate
+      - name: Тесты задания
+        run: pytest -q tests/test_drift_monitoring.py tests/test_drift.py
+      - name: Без дрифта задание проходит, на сдвинутых данных — сигналит (код 2)
+        run: |
+          python -m src.monitoring.evidently_report --scenarios baseline --fail-on-drift
+          set +e
+          python -m src.monitoring.evidently_report --scenarios data_drift --fail-on-drift
+          code=$?
+          set -e
+          [ "$code" -eq 2 ] || { echo "Ожидали код 2 (дрифт), получили $code"; exit 1; }
+
+  # ----------------------------------------------------------------- сборка
+  build:
+    name: Образ ${{ matrix.image }}
+    needs: [lint, test, dvc, security, iac, drift]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: api-onnx
+            context: .
+            target: api-onnx
+          - image: api-sklearn
+            context: .
+            target: api-sklearn
+          - image: frontend
+            context: frontend
+            target: runtime
+          - image: trainer
+            context: .
+            target: trainer
+          - image: drift-monitor
+            context: .
+            target: drift-monitor
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        if: env.IS_RELEASE == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Модели в образ кладёт стадия models Dockerfile: dvc pull по хэшам из
+      # dvc.lock из ветки dvc-storage. Кэш слоёв — в GitHub Actions cache.
+      - name: Сборка
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          target: ${{ matrix.target }}
+          load: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ matrix.image }}:${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ matrix.image }}:latest
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+      - name: trivy — уязвимости образа
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.REGISTRY }}/${{ matrix.image }}:${{ github.sha }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Публикация в GHCR
+        if: env.IS_RELEASE == 'true'
+        run: |
+          docker push "$REGISTRY/${{ matrix.image }}:${{ github.sha }}"
+          docker push "$REGISTRY/${{ matrix.image }}:latest"
+
+  # ----------------------------------------------------------------- деплой
+  deploy-staging:
+    name: Деплой в staging (kind) и проверка после деплоя
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: read
+      packages: read
+    env:
+      TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
           cache-dependency-path: requirements*.txt
-      - name: Зависимости (torch — CPU-сборка из индекса PyTorch)
-        run: |
-          pip install --no-deps --index-url "$TORCH_INDEX" "$(grep '^torch==' requirements.txt)"
-          pip install -r requirements.txt
-      - name: Загрузка моделей (бустинг и ONNX), эталонного профиля и тестовой выборки
-        run: dvc pull prepare train evaluate export_onnx optimize
-
-      - name: Сборка и запуск контейнера
-        run: ./scripts/docker_build_run.sh
-
-      - name: Smoke-тест /predict
-        run: |
-          response=$(curl -sf -X POST http://127.0.0.1:8000/predict \
-            -H "Content-Type: application/json" -d @scripts/sample_request.json)
-          echo "$response"
-          echo "$response" | python -c "
-          import json, sys
-          body = json.load(sys.stdin)
-          assert body['default_prediction'] in (0, 1)
-          assert 0 <= body['default_probability'] <= 1
-          "
-
-      - name: Мониторинг — поток без дрифта
-        run: python -m src.monitoring.simulate_traffic --scenario baseline --fail-on-drift
-
-      - name: Мониторинг — поток с дрифтом (ожидаем срабатывание)
-        run: |
-          set +e
-          python -m src.monitoring.simulate_traffic --scenario drift --fail-on-drift
-          code=$?
-          set -e
-          if [ "$code" -ne 2 ]; then
-            echo "Ожидали, что PSI обнаружит дрифт (код 2), получили $code"
-            exit 1
-          fi
-
-      - name: Отчёты мониторинга
-        if: always()
-        uses: actions/upload-artifact@v5
+      - uses: azure/setup-helm@v5
+      - uses: helm/kind-action@v1.15.2
         with:
-          name: monitoring-report
+          version: v0.33.0
+          config: k8s/kind/cluster.yaml
+          cluster_name: credit-pd
+      - name: Платформа кластера (Gateway API, Traefik, metrics-server, CRD Prometheus Operator)
+        run: |
+          kubectl apply --server-side -f \
+            https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.1/standard-install.yaml
+          kubectl apply --server-side -f \
+            https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.96.0/stripped-down-crds.yaml
+          helm repo add traefik https://traefik.github.io/charts
+          helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/
+          helm upgrade --install traefik traefik/traefik -n traefik --create-namespace \
+            --version 43.3.1 -f k8s/platform/traefik-values.yaml \
+            --set service.spec.type=NodePort --set deployment.replicas=1 --wait
+          helm upgrade --install metrics-server metrics-server/metrics-server -n kube-system \
+            --version 3.14.0 --set 'args={--kubelet-insecure-tls}' --wait
+      - name: Образы из GHCR в kind
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for image in api-sklearn api-onnx frontend; do
+            docker pull "$REGISTRY/$image:$TAG"
+            kind load docker-image --name credit-pd "$REGISTRY/$image:$TAG"
+          done
+      # Ключи берутся из секретов окружения; если их нет (форк, первый запуск) —
+      # генерируются на один прогон и маскируются в логах.
+      - name: Секреты стенда
+        env:
+          STAGING_API_KEY: ${{ secrets.STAGING_API_KEY }}
+        run: |
+          key="${STAGING_API_KEY:-$(openssl rand -hex 16)}"
+          echo "::add-mask::$key"
+          echo "API_KEY=$key" >> "$GITHUB_ENV"
+          password="$(openssl rand -hex 16)"
+          echo "::add-mask::$password"
+          echo "FRONTEND_PASSWORD=$password" >> "$GITHUB_ENV"
+      - name: Деплой (rollout, smoke-тест, при ошибке — rollout undo)
+        run: scripts/deploy.sh staging "$TAG"
+      - name: Тестовый трафик после деплоя — дрифт скоров (PSI) и ошибки
+        run: |
+          pip install -r requirements-api.txt requests==2.34.2 matplotlib==3.11.2 dvc==3.67.1
+          dvc pull prepare evaluate
+          python -m src.monitoring.simulate_traffic --api-url http://127.0.0.1:8080 \
+            --host-header api.staging.credit-pd.local --api-key "$API_KEY" \
+            --scenario baseline --fail-on-drift
+          # В JSON-логах API не должно быть ответов 5xx.
+          errors=$(kubectl -n credit-pd-staging logs -l app.kubernetes.io/component=api --tail=-1 \
+            | python3 -c "import json, sys; print(sum(1 for line in sys.stdin if line.startswith('{') and json.loads(line).get('status', 0) >= 500))")
+          echo "Ответов 5xx в логах: $errors"
+          [ "$errors" -eq 0 ]
+      - name: Отчёт мониторинга
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: staging-monitoring
           path: reports/monitoring/
-
-      - name: Логи контейнера
+          if-no-files-found: ignore
+      - name: Состояние кластера при ошибке
         if: failure()
-        run: docker logs credit-pd-api
+        run: |
+          kubectl get pods -A -o wide
+          kubectl -n credit-pd-staging describe pods
+          kubectl -n credit-pd-staging logs -l app.kubernetes.io/part-of=credit-pd --tail=100 --all-containers
+
+  monitor:
+    name: Мониторинг модели (Evidently) после деплоя
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements-monitoring.txt
+      - run: pip install -r requirements-monitoring.txt dvc==3.67.1
+      - run: dvc pull prepare train evaluate
+      # Полный отчёт: три сценария и деградация по окнам. Здесь он не валит
+      # пайплайн (сценарии со сдвигом заведомо сигналят), а остаётся
+      # артефактом для разбора; боевой запуск — в Airflow по расписанию.
+      - name: Отчёт о дрифте и качестве
+        run: |
+          python -m src.monitoring.evidently_report \
+            --scenarios baseline data_drift concept_drift --performance-windows
+      - uses: actions/upload-artifact@v7
+        with:
+          name: drift-report
+          path: reports/drift/
+
+  deploy-prod:
+    name: Деплой в production
+    needs: [deploy-staging, monitor]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    # Required reviewers настраиваются у environment production в настройках
+    # репозитория: без ручного подтверждения job не стартует.
+    environment: production
+    env:
+      TAG: ${{ github.sha }}
+      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG_PROD }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Кластер подключён?
+        id: cluster
+        run: |
+          if [ -z "$KUBE_CONFIG" ]; then
+            echo "::notice::Секрет KUBE_CONFIG_PROD не задан: кластер prod (terraform/envs/prod) не развёрнут, деплой пропущен."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Деплой (rollout, smoke-тест, при ошибке — rollout undo)
+        if: steps.cluster.outputs.ready == 'true'
+        env:
+          API_KEY: ${{ secrets.PROD_API_KEY }}
+          FRONTEND_PASSWORD: ${{ secrets.PROD_FRONTEND_PASSWORD }}
+          INGRESS_URL: ${{ vars.PROD_INGRESS_URL }}
+        run: |
+          mkdir -p ~/.kube
+          echo "$KUBE_CONFIG" > ~/.kube/config
+          chmod 600 ~/.kube/config
+          scripts/deploy.sh prod "$TAG"

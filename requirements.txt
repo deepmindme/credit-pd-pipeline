@@ -1,7 +1,7 @@
 # Полное окружение: подготовка данных, валидация, обучение, мониторинг.
 -r requirements-api.txt
 great_expectations==1.24.1
-mlflow==3.17.2
+mlflow==3.18.0
 skops==0.16.0
 dvc==3.67.1
 matplotlib==3.11.2

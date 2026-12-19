@@ -24,7 +24,7 @@ if [[ "${1:-}" == "--down" ]]; then
     exit 0
 fi
 
-if ! kind get clusters | grep -qx "$CLUSTER"; then
+if ! grep -qx "$CLUSTER" <<< "$(kind get clusters)"; then
     kind create cluster --config k8s/kind/cluster.yaml
 fi
 

@@ -23,6 +23,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     STREAMLIT_BROWSER_GATHER_USAGE_STATS=false \
     API_URL=http://credit-pd-api:8000
 RUN useradd --create-home --uid 10001 appuser
+# pip, setuptools и wheel базового образа в рантайме не нужны, а trivy
+# находит в них уязвимости (wheel, вендоренный в setuptools jaraco.context).
+RUN python -m pip uninstall -y -q pip setuptools wheel
 WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 COPY app.py .
