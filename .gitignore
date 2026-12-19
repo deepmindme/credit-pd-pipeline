@@ -20,3 +20,6 @@ mlartifacts/
 .DS_Store
 .idea/
 .vscode/
+
+# Секреты для kustomize secretGenerator (в git только *.example)
+k8s/overlays/*/secrets.env

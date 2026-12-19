@@ -1,0 +1,76 @@
+# Стенд staging: минимум реплик, A/B 50/50, чтобы быстрее набирать
+# сравнимые выборки по обеим моделям. Сюда деплоит CI на каждый push в main.
+#   cp secrets.env.example secrets.env   # и задать свой API_KEY
+#   kubectl apply -k k8s/overlays/staging
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: credit-pd-staging
+
+resources:
+  - ../../base
+
+components:
+  - ../../components/ab-test
+
+configMapGenerator:
+  - name: credit-pd-config
+    behavior: merge
+    literals:
+      - ENVIRONMENT=staging
+
+# Тег перезаписывает scripts/deploy.sh (SHA коммита из CI).
+images:
+  - name: credit-pd-api-sklearn
+    newName: ghcr.io/deepmindme/credit-pd-pipeline/api-sklearn
+    newTag: latest
+  - name: credit-pd-api-onnx
+    newName: ghcr.io/deepmindme/credit-pd-pipeline/api-onnx
+    newTag: latest
+  - name: credit-pd-frontend
+    newName: ghcr.io/deepmindme/credit-pd-pipeline/frontend
+    newTag: latest
+
+secretGenerator:
+  - name: credit-pd-secrets
+    envs:
+      - secrets.env
+
+patches:
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: credit-pd-api
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 3
+  - target:
+      kind: Deployment
+      name: credit-pd-api
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      kind: Ingress
+      name: credit-pd-frontend
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: staging.credit-pd.local
+  - target:
+      kind: HTTPRoute
+      name: credit-pd-api
+    patch: |-
+      - op: replace
+        path: /spec/hostnames/0
+        value: api.staging.credit-pd.local
+      - op: replace
+        path: /spec/rules/2/backendRefs/0/weight
+        value: 50
+      - op: replace
+        path: /spec/rules/2/backendRefs/1/weight
+        value: 50

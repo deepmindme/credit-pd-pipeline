@@ -1,0 +1,10 @@
+# Имя namespace задаёт overlay (поле namespace в kustomization.yaml).
+# Pod Security Admission в режиме restricted: под без runAsNonRoot,
+# seccomp и сброса capabilities в namespace не попадёт.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: credit-pd
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest

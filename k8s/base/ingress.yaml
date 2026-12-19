@@ -1,0 +1,38 @@
+# Внешний доступ через Traefik. Два отдельных Ingress: компонент ab-test
+# удаляет Ingress API и заменяет его на HTTPRoute с весами (Gateway API).
+# Хосты переопределяются в overlays.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: credit-pd-frontend
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: credit-pd.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: credit-pd-frontend
+                port:
+                  name: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: credit-pd-api
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: api.credit-pd.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: credit-pd-api
+                port:
+                  name: http

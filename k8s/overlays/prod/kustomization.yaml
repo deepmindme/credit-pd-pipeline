@@ -1,0 +1,77 @@
+# Продакшен: кластер из terraform/envs/prod. Больше реплик, A/B 90/10 —
+# challenger получает малую долю реальных заявок, пока не докажет качество.
+# Деплой — из CI после ручного подтверждения в environment production.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: credit-pd
+
+resources:
+  - ../../base
+
+components:
+  - ../../components/ab-test
+  - ../../components/monitoring
+
+configMapGenerator:
+  - name: credit-pd-config
+    behavior: merge
+    literals:
+      - ENVIRONMENT=prod
+
+# Тег перезаписывает scripts/deploy.sh (SHA коммита из CI).
+images:
+  - name: credit-pd-api-sklearn
+    newName: ghcr.io/deepmindme/credit-pd-pipeline/api-sklearn
+    newTag: latest
+  - name: credit-pd-api-onnx
+    newName: ghcr.io/deepmindme/credit-pd-pipeline/api-onnx
+    newTag: latest
+  - name: credit-pd-frontend
+    newName: ghcr.io/deepmindme/credit-pd-pipeline/frontend
+    newTag: latest
+
+secretGenerator:
+  - name: credit-pd-secrets
+    envs:
+      - secrets.env
+
+patches:
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: credit-pd-api
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 3
+      - op: replace
+        path: /spec/maxReplicas
+        value: 10
+  - target:
+      kind: Deployment
+      name: credit-pd-api
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+  - target:
+      kind: Deployment
+      name: credit-pd-frontend
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: Ingress
+      name: credit-pd-frontend
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: credit-pd.example.com
+  - target:
+      kind: HTTPRoute
+      name: credit-pd-api
+    patch: |-
+      - op: replace
+        path: /spec/hostnames/0
+        value: api.credit-pd.example.com

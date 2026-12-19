@@ -1,0 +1,18 @@
+# Сбор метрик API Prometheus Operator'ом (kube-prometheus-stack).
+# Под селектор попадают оба сервиса: champion и challenger — у них общая
+# метка компонента, а версия модели различается меткой model_version в метриках.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: credit-pd-api
+  labels:
+    app.kubernetes.io/name: credit-pd-api
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: api
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 5s

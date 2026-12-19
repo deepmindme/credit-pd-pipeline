@@ -1,0 +1,58 @@
+# Ingress-контроллер: Traefik v3 (helm-чарт traefik/traefik 43.3.1).
+#   helm upgrade --install traefik traefik/traefik -n traefik --create-namespace \
+#     --version 43.3.1 -f k8s/platform/traefik-values.yaml
+#
+# Почему не ingress-nginx: проект выведен из поддержки в марте 2026 года
+# (обновлений безопасности больше нет). Traefik понимает и обычный Ingress,
+# который требует задание, и Gateway API — HTTPRoute с весами нужен для
+# A/B-теста моделей и canary-выкатки (k8s/components/ab-test).
+# CRD Gateway API ставятся отдельно (standard channel v1.7.1), см. scripts/kind_up.sh.
+
+providers:
+  kubernetesIngress:
+    enabled: true
+  kubernetesGateway:
+    enabled: true
+
+# Gateway по умолчанию в namespace traefik; HTTPRoute приложения живут в
+# своих namespace, поэтому разрешаем маршруты из всех.
+gateway:
+  listeners:
+    web:
+      port: 8000
+      protocol: HTTP
+      namespacePolicy:
+        from: All
+
+# Фиксированные NodePort: в Yandex Cloud Service типа LoadBalancer превращается
+# в сетевой балансировщик, который шлёт трафик прямо на эти порты узлов
+# (они открыты в terraform/modules/vpc). В kind их пробрасывает k8s/kind/cluster.yaml.
+ports:
+  web:
+    nodePort: 30080
+  websecure:
+    nodePort: 30443
+
+service:
+  spec:
+    type: LoadBalancer
+
+deployment:
+  replicas: 2
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+log:
+  format: json
+accessLog:
+  enabled: true
+  format: json
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 256Mi

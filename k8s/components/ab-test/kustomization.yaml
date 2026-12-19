@@ -1,0 +1,17 @@
+# Компонент A/B-теста моделей: challenger + HTTPRoute с весами вместо Ingress API.
+# Требует CRD Gateway API и Traefik с включённым провайдером kubernetesGateway.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - challenger.yaml
+  - httproute.yaml
+
+patches:
+  # Один хост не должен обслуживаться и Ingress, и HTTPRoute одновременно.
+  - patch: |-
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: credit-pd-api

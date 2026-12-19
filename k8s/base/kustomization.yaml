@@ -1,0 +1,31 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - api.yaml
+  - frontend.yaml
+  - ingress.yaml
+  - networkpolicy.yaml
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: credit-pd
+    includeSelectors: false
+    includeTemplates: true
+
+# ConfigMap собирается генератором: к имени добавляется хэш содержимого,
+# поэтому любое изменение конфигурации меняет шаблон пода и само запускает
+# rolling update. Secret (API_KEY) генерируется в overlays из файла
+# secrets.env, которого нет в git.
+configMapGenerator:
+  - name: credit-pd-config
+    literals:
+      - LOG_FORMAT=json
+      - ORT_THREADS=1
+      - API_URL=http://credit-pd-api:8000
+      - API_TIMEOUT=5
+      - ENVIRONMENT=base
+
+# Ссылки на образы (GHCR) задаются в overlays: трансформер images в base не
+# действует на ресурсы, которые добавляют компоненты (challenger).

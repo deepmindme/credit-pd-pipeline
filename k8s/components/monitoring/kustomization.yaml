@@ -1,0 +1,7 @@
+# Компонент мониторинга приложения: ServiceMonitor и правила алертов.
+# Требует CRD Prometheus Operator (kube-prometheus-stack, см. monitoring/k8s).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - servicemonitor.yaml
