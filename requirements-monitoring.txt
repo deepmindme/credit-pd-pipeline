@@ -1,0 +1,17 @@
+# Окружение задания мониторинга дрифта (стадия drift-monitor в Dockerfile).
+# Evidently 0.7 импортирует внутренний API pandas, удалённый в pandas 3,
+# поэтому здесь pandas 2.3, а не 3.1, как в основном окружении. Модель
+# champion (joblib) здесь даёт те же скоры, что и в основном окружении:
+# на всех 5993 строках test расхождение 0.0. Тесты задания —
+# tests/test_drift_monitoring.py (в основном окружении пропускаются).
+evidently==0.7.23
+pandas==2.3.3
+numpy==2.4.6
+scikit-learn==1.9.1
+scipy==1.17.1
+joblib==1.6.0
+PyYAML==6.0.3
+onnxruntime==1.32.0
+prometheus-client==0.27.0
+matplotlib==3.11.2
+pytest==9.1.1

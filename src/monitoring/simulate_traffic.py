@@ -29,23 +29,11 @@ import pandas as pd  # noqa: E402
 import requests  # noqa: E402
 from sklearn.metrics import roc_auc_score  # noqa: E402
 
-from src.config import PAY_STATUS_COLUMNS, RAW_FEATURES, TARGET, resolve  # noqa: E402
+from src.config import RAW_FEATURES, TARGET, resolve  # noqa: E402
 from src.monitoring.drift import drift_report, psi_status  # noqa: E402
+from src.monitoring.scenarios import apply_drift  # noqa: E402
 
 logger = logging.getLogger(__name__)
-
-
-def apply_drift(df: pd.DataFrame, seed: int) -> pd.DataFrame:
-    """Сценарий «ухудшение портфеля»: так могли бы выглядеть данные после
-    запуска маркетинговой акции для молодых клиентов в период спада."""
-    rng = np.random.default_rng(seed)
-    df = df.copy()
-    df["AGE"] = np.clip(df["AGE"] - rng.integers(5, 12, len(df)), 21, 100)
-    df["LIMIT_BAL"] = np.maximum((df["LIMIT_BAL"] * 0.6).round(-4), 10_000)
-    worse = rng.random(len(df)) < 0.35
-    for col in PAY_STATUS_COLUMNS:
-        df.loc[worse, col] = np.clip(df.loc[worse, col] + 2, -2, 8)
-    return df
 
 
 def send_batches(api_url: str, df: pd.DataFrame, batch_size: int) -> pd.DataFrame:

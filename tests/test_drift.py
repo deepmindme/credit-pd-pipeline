@@ -10,7 +10,7 @@ from src.monitoring.drift import (
     psi_from_proportions,
     psi_status,
 )
-from src.monitoring.simulate_traffic import apply_drift
+from src.monitoring.scenarios import apply_drift
 
 rng = np.random.default_rng(0)
 REFERENCE = rng.normal(0, 1, 5_000)

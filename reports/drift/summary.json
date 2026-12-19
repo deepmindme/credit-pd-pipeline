@@ -1,0 +1,66 @@
+{
+  "timestamp": "2026-12-19T17:51:16+00:00",
+  "model": "gradient_boosting_fe",
+  "roc_auc_test": 0.7794,
+  "roc_auc_floor": 0.7494,
+  "scenarios": [
+    {
+      "scenario": "baseline",
+      "n_reference": 6000,
+      "n_current": 3000,
+      "drift_share": 0.0,
+      "dataset_drift": false,
+      "drifted_features": [],
+      "target_share_reference": 0.215,
+      "target_share_current": 0.2247,
+      "roc_auc": 0.7653,
+      "f1": 0.535,
+      "mean_pd": 0.2218,
+      "score_psi": 0.0022
+    },
+    {
+      "scenario": "data_drift",
+      "n_reference": 6000,
+      "n_current": 3000,
+      "drift_share": 0.3478,
+      "dataset_drift": true,
+      "drifted_features": [
+        "AGE",
+        "LIMIT_BAL",
+        "PAY_0",
+        "PAY_2",
+        "PAY_3",
+        "PAY_4",
+        "PAY_5",
+        "PAY_6"
+      ],
+      "target_share_reference": 0.215,
+      "target_share_current": 0.2247,
+      "roc_auc": 0.6781,
+      "f1": 0.4471,
+      "mean_pd": 0.3452,
+      "score_psi": 0.3605
+    },
+    {
+      "scenario": "concept_drift",
+      "n_reference": 6000,
+      "n_current": 3000,
+      "drift_share": 0.0,
+      "dataset_drift": false,
+      "drifted_features": [],
+      "target_share_reference": 0.215,
+      "target_share_current": 0.306,
+      "roc_auc": 0.6232,
+      "f1": 0.4143,
+      "mean_pd": 0.2218,
+      "score_psi": 0.0022
+    }
+  ],
+  "performance_decay_windows": [
+    "m2",
+    "m3",
+    "m4",
+    "m5",
+    "m6"
+  ]
+}

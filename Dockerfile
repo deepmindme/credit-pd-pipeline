@@ -97,6 +97,21 @@ ENV MODEL_BACKEND=sklearn \
     MODEL_PATH=/app/models/model.joblib
 USER 10001
 
+# --- Мониторинг дрифта -------------------------------------------------------
+# Отдельное окружение: Evidently 0.7 несовместим с pandas 3 (requirements-monitoring.txt).
+# Данные и модели монтируются или скачиваются при запуске задания (Airflow).
+FROM ${PYTHON_IMAGE} AS drift-monitor
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 MPLCONFIGDIR=/tmp
+WORKDIR /repo
+COPY requirements-monitoring.txt .
+RUN pip install -r requirements-monitoring.txt dvc==3.67.1
+RUN useradd --create-home --uid 10001 monitor
+COPY --chown=10001 . .
+USER 10001
+RUN dvc config --local core.no_scm true
+ENTRYPOINT ["python", "-m", "src.monitoring.evidently_report"]
+
 # --- Переобучение ------------------------------------------------------------
 FROM ${PYTHON_IMAGE} AS trainer
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \

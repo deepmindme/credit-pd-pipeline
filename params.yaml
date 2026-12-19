@@ -53,3 +53,18 @@ nn:
     prune_sweep: [0.25, 0.5, 0.75]
     finetune_lr_factor: 0.3
     finetune_epochs: 60
+
+# Мониторинг дрифта и качества (src/monitoring/evidently_report.py,
+# Airflow DAG credit_pd_drift_monitoring). В DVC-пайплайн не входит.
+drift:
+  reference_rows: 6000
+  current_rows: 3000
+  # Дрифт датасета: дрифтует больше этой доли признаков (тесты Evidently:
+  # нормированное расстояние Вассерштейна для чисел, Дженсена-Шеннона для категорий).
+  drift_share: 0.3
+  # Concept drift: доля перевёрнутых меток в сценарии и по окнам «месяцев».
+  concept_strength: 0.15
+  window_strengths: [0.0, 0.03, 0.06, 0.1, 0.15, 0.2]
+  # Качество считается деградировавшим, если ROC-AUC окна ниже ROC-AUC
+  # модели на test больше чем на эту величину.
+  roc_auc_tolerance: 0.03
