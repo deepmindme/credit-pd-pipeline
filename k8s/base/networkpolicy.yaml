@@ -9,8 +9,9 @@ spec:
   podSelector: {}
   policyTypes: ["Ingress", "Egress"]
 ---
-# API принимает запросы от Traefik, фронтенда и Prometheus. Исходящих
-# соединений API не делает вообще, поэтому egress не открываем.
+# API принимает запросы от Traefik и фронтенда на порт 8000, а метрики на
+# порту 8001 отдаёт только Prometheus. Исходящих соединений API не делает
+# вообще, поэтому egress не открываем.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -28,11 +29,15 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/component: frontend
+      ports:
+        - port: http
+          protocol: TCP
+    - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: monitoring
       ports:
-        - port: http
+        - port: metrics
           protocol: TCP
 ---
 apiVersion: networking.k8s.io/v1

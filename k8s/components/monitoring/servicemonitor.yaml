@@ -12,7 +12,7 @@ spec:
     matchLabels:
       app.kubernetes.io/component: api
   endpoints:
-    - port: http
+    - port: metrics
       path: /metrics
       interval: 15s
       scrapeTimeout: 5s

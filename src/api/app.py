@@ -1,13 +1,14 @@
 """REST API для PD-модели.
 
 Локально: uvicorn src.api.app:app --reload
-Документация Swagger: http://127.0.0.1:8000/docs, метрики Prometheus: /metrics
+Документация Swagger: http://127.0.0.1:8000/docs
 
 Настройка через переменные окружения (в Kubernetes — ConfigMap и Secret):
   MODEL_BACKEND=sklearn (по умолчанию) — пайплайн sklearn из MODEL_PATH;
   MODEL_BACKEND=onnx — нейросеть в ONNX Runtime из ONNX_MODEL_PATH;
   API_KEY — если задан, /predict* требуют заголовок X-API-Key;
-  LOG_FORMAT=json|text — формат логов (json удобен для Loki).
+  LOG_FORMAT=json|text — формат логов (json удобен для Loki);
+  METRICS_PORT — порт с метриками Prometheus (в образе 8001; не задан — не поднимается).
 
 ONNX-бэкенд не импортирует ни pandas, ни sklearn: признаки собираются в
 numpy-матрицу прямо из pydantic-моделей. За счёт этого образ api-onnx
@@ -66,6 +67,8 @@ def model_version(model) -> str:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     metrics.setup_logging(os.getenv("LOG_FORMAT", "json"))
+    if os.getenv("METRICS_PORT"):
+        metrics.start_metrics_server(int(os.environ["METRICS_PORT"]))
     app.state.model, app.state.version = None, None
     try:
         model, model_path, backend = load_configured_model()
@@ -170,11 +173,6 @@ def health(request: Request, response: Response) -> HealthResponse:
         model_version=request.app.state.version,
         threshold=model.threshold,
     )
-
-
-@app.get("/metrics", include_in_schema=False)
-def prometheus_metrics() -> Response:
-    return metrics.metrics_response()
 
 
 @app.post("/predict", response_model=PredictionResponse, dependencies=[Depends(check_api_key)])

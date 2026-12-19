@@ -35,6 +35,13 @@ secretGenerator:
   - name: credit-pd-secrets
     envs:
       - secrets.env
+  # Без хэш-суффикса: на Secret ссылается Middleware Traefik (CRD), а такие
+  # ссылки kustomize переименовывать не умеет.
+  - name: credit-pd-frontend-auth
+    files:
+      - users=frontend-users.htpasswd
+    options:
+      disableNameSuffixHash: true
 
 patches:
   - target:
@@ -61,6 +68,9 @@ patches:
       - op: replace
         path: /spec/rules/0/host
         value: staging.credit-pd.local
+      - op: replace
+        path: /metadata/annotations/traefik.ingress.kubernetes.io~1router.middlewares
+        value: credit-pd-staging-frontend-auth@kubernetescrd
   - target:
       kind: HTTPRoute
       name: credit-pd-api

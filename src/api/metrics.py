@@ -1,7 +1,9 @@
 """Метрики Prometheus и структурные логи API.
 
-Метрики отдаются на /metrics и собираются Prometheus (ServiceMonitor в
-Kubernetes, static_configs в локальном docker compose). Технические метрики
+Метрики отдаются на отдельном порту (METRICS_PORT, в образе 8001), а не на
+основном: порт 8000 открыт наружу через Traefik, и публиковать на нём
+внутренние показатели сервиса незачем. Порт 8001 видит только Prometheus
+(ServiceMonitor, NetworkPolicy из namespace monitoring). Технические метрики
 (запросы, ошибки, задержка) нужны для алертов по SLO, модельные (распределение
 PD, доля отказов) — чтобы видеть сдвиг скоров между версиями модели и во
 времени, не дожидаясь офлайн-отчёта о дрифте.
@@ -15,9 +17,8 @@ import logging
 import time
 import uuid
 
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
+from prometheus_client import Counter, Gauge, Histogram, start_http_server
 from starlette.requests import Request
-from starlette.responses import Response
 
 REQUESTS = Counter(
     "http_requests_total",
@@ -51,8 +52,8 @@ MODEL_INFO = Gauge(
 )
 MODEL_LOADED = Gauge("pd_model_loaded", "1, если модель загружена")
 
-# Служебные эндпоинты не логируем построчно: их дёргают пробы и Prometheus.
-QUIET_PATHS = {"/metrics", "/health"}
+# /health не логируем построчно: его каждые несколько секунд дёргают пробы.
+QUIET_PATHS = {"/health"}
 
 access_log = logging.getLogger("credit_pd.access")
 
@@ -105,9 +106,8 @@ async def metrics_middleware(request: Request, call_next):
         IN_PROGRESS.dec()
         elapsed = time.perf_counter() - start
         handler = route_template(request)
-        if handler != "/metrics":
-            REQUESTS.labels(request.method, handler, str(status)).inc()
-            LATENCY.labels(request.method, handler).observe(elapsed)
+        REQUESTS.labels(request.method, handler, str(status)).inc()
+        LATENCY.labels(request.method, handler).observe(elapsed)
         if request.url.path not in QUIET_PATHS:
             level = logging.ERROR if status >= 500 else logging.INFO
             access_log.log(
@@ -133,5 +133,12 @@ def observe_predictions(model_version: str, probabilities, predictions) -> None:
         PREDICTIONS.labels(model_version, str(int(pred))).inc()
 
 
-def metrics_response() -> Response:
-    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+_server_started = False
+
+
+def start_metrics_server(port: int) -> None:
+    """HTTP-сервер prometheus_client в отдельном потоке; один на процесс."""
+    global _server_started
+    if not _server_started:
+        start_http_server(port)
+        _server_started = True

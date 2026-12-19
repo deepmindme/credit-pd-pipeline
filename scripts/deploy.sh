@@ -9,6 +9,8 @@
 #
 # Переменные окружения:
 #   API_KEY       — ключ API; если задан, из него создаётся secrets.env overlay;
+#   FRONTEND_USER / FRONTEND_PASSWORD — учётка basicAuth фронтенда; если заданы,
+#                   из них создаётся frontend-users.htpasswd overlay;
 #   INGRESS_URL   — адрес Traefik (по умолчанию http://127.0.0.1:8080, kind);
 #   ROLLOUT_TIMEOUT — сколько ждать rollout каждого Deployment (180s).
 set -euo pipefail
@@ -36,9 +38,16 @@ cp -R k8s "$WORKDIR/"
 if [[ -n "${API_KEY:-}" ]]; then
     printf 'API_KEY=%s\n' "$API_KEY" > "$WORKDIR/$OVERLAY/secrets.env"
 fi
-[[ -f "$WORKDIR/$OVERLAY/secrets.env" ]] || {
-    echo "Нет $OVERLAY/secrets.env и не задан API_KEY"; exit 2;
-}
+if [[ -n "${FRONTEND_PASSWORD:-}" ]]; then
+    # APR1 (MD5-crypt) из openssl понимает Traefik; htpasswd в раннере CI нет.
+    printf '%s:%s\n' "${FRONTEND_USER:-officer}" "$(openssl passwd -apr1 "$FRONTEND_PASSWORD")" \
+        > "$WORKDIR/$OVERLAY/frontend-users.htpasswd"
+fi
+for f in secrets.env frontend-users.htpasswd; do
+    [[ -f "$WORKDIR/$OVERLAY/$f" ]] || {
+        echo "Нет $OVERLAY/$f (или задайте API_KEY / FRONTEND_PASSWORD)"; exit 2;
+    }
+done
 sed -i.orig "s/newTag: latest/newTag: $TAG/" "$WORKDIR/$OVERLAY/kustomization.yaml"
 API_KEY_VALUE="$(sed -n 's/^API_KEY=//p' "$WORKDIR/$OVERLAY/secrets.env")"
 

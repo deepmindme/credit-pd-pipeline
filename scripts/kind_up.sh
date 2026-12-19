@@ -52,4 +52,5 @@ docker build -t "$REGISTRY/frontend:$TAG" frontend/
 kind load docker-image --name "$CLUSTER" \
     "$REGISTRY/api-sklearn:$TAG" "$REGISTRY/api-onnx:$TAG" "$REGISTRY/frontend:$TAG"
 
-API_KEY="${API_KEY:-local-dev-key}" scripts/deploy.sh staging "$TAG"
+API_KEY="${API_KEY:-local-dev-key}" FRONTEND_PASSWORD="${FRONTEND_PASSWORD:-local-dev-password}" \
+    scripts/deploy.sh staging "$TAG"

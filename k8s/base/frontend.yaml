@@ -15,6 +15,7 @@ spec:
     rollingUpdate:
       maxSurge: 1
       maxUnavailable: 0
+  minReadySeconds: 5
   selector:
     matchLabels:
       app.kubernetes.io/name: credit-pd-frontend
@@ -66,6 +67,12 @@ spec:
               port: http
             initialDelaySeconds: 15
             periodSeconds: 20
+          # Как у API: даём поду пропасть из Endpoints до SIGTERM, иначе при
+          # rolling update Traefik успевает отправить запрос в гаснущий под (502).
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "5"]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

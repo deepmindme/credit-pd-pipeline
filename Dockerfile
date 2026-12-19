@@ -61,14 +61,16 @@ FROM ${PYTHON_IMAGE} AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH=/opt/venv/bin:$PATH \
-    LOG_FORMAT=json
+    LOG_FORMAT=json \
+    METRICS_PORT=8001
 # Фиксированный UID: в Kubernetes securityContext требует runAsNonRoot.
 RUN useradd --create-home --uid 10001 appuser
 WORKDIR /app
 COPY params.yaml .
 COPY src/__init__.py src/config.py src/
 COPY src/api/ src/api/
-EXPOSE 8000
+# 8000 — API (наружу через Traefik), 8001 — метрики Prometheus (только внутри кластера).
+EXPOSE 8000 8001
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"
 # Access-лог uvicorn выключен: каждую строку пишет middleware в JSON.

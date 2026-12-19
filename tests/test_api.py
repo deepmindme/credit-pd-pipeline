@@ -3,6 +3,7 @@ import sys
 
 import pytest
 from fastapi.testclient import TestClient
+from prometheus_client import generate_latest
 
 from src.api.app import app
 from src.api.schemas import EXAMPLE_CLIENT
@@ -88,7 +89,7 @@ def test_service_without_model(client_without_model):
 
 def test_metrics_count_predictions(client):
     client.post("/predict", json=EXAMPLE_CLIENT)
-    text = client.get("/metrics").text
+    text = generate_latest().decode()
     assert 'pd_predictions_total{model_version="test_model-v1"' in text
     assert 'http_requests_total{handler="/predict",method="POST",status="200"}' in text
     assert "pd_model_loaded 1.0" in text
@@ -109,6 +110,11 @@ def test_api_key_is_checked(client, monkeypatch):
     assert ok.status_code == 200
     # Служебные эндпоинты доступны без ключа: их дёргают пробы и Prometheus.
     assert client.get("/health").status_code == 200
+
+
+def test_metrics_are_not_served_on_public_port(client):
+    # Порт 8000 открыт через Traefik; метрики живут на отдельном METRICS_PORT.
+    assert client.get("/metrics").status_code == 404
 
 
 def test_onnx_path_does_not_import_pandas():

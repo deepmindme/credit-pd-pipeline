@@ -60,6 +60,8 @@ spec:
           ports:
             - name: http
               containerPort: 8000
+            - name: metrics
+              containerPort: 8001
           envFrom:
             - configMapRef:
                 name: credit-pd-config
@@ -134,6 +136,9 @@ spec:
     - name: http
       port: 8000
       targetPort: http
+    - name: metrics
+      port: 8001
+      targetPort: metrics
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler

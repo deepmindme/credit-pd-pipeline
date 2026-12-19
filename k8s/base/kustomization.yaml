@@ -5,6 +5,7 @@ resources:
   - namespace.yaml
   - api.yaml
   - frontend.yaml
+  - frontend-auth.yaml
   - ingress.yaml
   - networkpolicy.yaml
 

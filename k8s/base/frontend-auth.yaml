@@ -1,0 +1,13 @@
+# Аутентификация на входе во фронтенд. Фронтенд ходит в API со своим
+# API_KEY, поэтому без этой проверки он работал бы как открытый прокси к
+# модели. Пользователи (htpasswd) лежат в Secret credit-pd-frontend-auth,
+# который генерирует overlay из незакоммиченного файла или scripts/deploy.sh.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: frontend-auth
+spec:
+  basicAuth:
+    secret: credit-pd-frontend-auth
+    # Заголовок Authorization дальше Traefik не передаётся.
+    removeHeader: true

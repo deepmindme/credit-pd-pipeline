@@ -23,3 +23,4 @@ mlartifacts/
 
 # Секреты для kustomize secretGenerator (в git только *.example)
 k8s/overlays/*/secrets.env
+k8s/overlays/*/frontend-users.htpasswd

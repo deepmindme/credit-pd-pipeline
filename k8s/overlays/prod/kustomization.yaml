@@ -35,6 +35,13 @@ secretGenerator:
   - name: credit-pd-secrets
     envs:
       - secrets.env
+  # Без хэш-суффикса: на Secret ссылается Middleware Traefik (CRD), а такие
+  # ссылки kustomize переименовывать не умеет.
+  - name: credit-pd-frontend-auth
+    files:
+      - users=frontend-users.htpasswd
+    options:
+      disableNameSuffixHash: true
 
 patches:
   - target:
