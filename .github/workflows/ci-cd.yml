@@ -10,6 +10,8 @@
 #   4. monitor — отчёт Evidently (дрифт данных и деградация качества);
 #   5. deploy-prod — environment production с ручным подтверждением; кластер из
 #      terraform/envs/prod, kubeconfig в секрете KUBE_CONFIG_PROD.
+# Все сторонние actions закреплены по SHA коммита (версия — в комментарии):
+# тег можно перевесить на другой коммит, SHA — нет.
 name: CI/CD
 
 on:
@@ -39,8 +41,8 @@ jobs:
     name: Линтинг (black, flake8, shellcheck)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - run: pip install black==26.10.1 flake8==7.4.1
@@ -55,8 +57,8 @@ jobs:
     name: Валидация данных и тесты
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -75,7 +77,7 @@ jobs:
         run: pytest --cov --cov-report=term-missing
       - name: Отчёт валидации
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: validation-report
           path: reports/validation_raw.json
@@ -84,8 +86,8 @@ jobs:
     name: DVC-пайплайн актуален
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -113,8 +115,8 @@ jobs:
     name: Безопасность (bandit, pip-audit, trivy)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - run: pip install bandit==1.9.4 pip-audit==2.10.1
@@ -129,7 +131,7 @@ jobs:
             pip-audit -r "$f" --disable-pip --no-deps --progress-spinner off
           done
       - name: trivy — секреты и уязвимости в репозитории
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scanners: vuln,secret
@@ -137,7 +139,7 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
       - name: trivy — ошибки конфигурации (Dockerfile, Kubernetes, Terraform, Helm values)
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: config
           severity: HIGH,CRITICAL
@@ -147,12 +149,12 @@ jobs:
     name: Terraform, манифесты, правила алертов
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - run: pip install PyYAML==6.0.3
-      - uses: hashicorp/setup-terraform@v4
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: 1.16.6
       - name: terraform fmt
@@ -193,8 +195,8 @@ jobs:
     name: Задание мониторинга дрифта (Evidently)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -242,18 +244,12 @@ jobs:
             context: .
             target: drift-monitor
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
-        if: env.IS_RELEASE == 'true'
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # Модели в образ кладёт стадия models Dockerfile: dvc pull по хэшам из
       # dvc.lock из ветки dvc-storage. Кэш слоёв — в GitHub Actions cache.
       - name: Сборка
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context }}
           target: ${{ matrix.target }}
@@ -264,12 +260,19 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
       - name: trivy — уязвимости образа
-        uses: aquasecurity/trivy-action@v0.36.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.REGISTRY }}/${{ matrix.image }}:${{ github.sha }}
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+      # Вход в реестр — только после сборки и сканирования, перед самой публикацией.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: env.IS_RELEASE == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Публикация в GHCR
         if: env.IS_RELEASE == 'true'
         run: |
@@ -289,14 +292,14 @@ jobs:
     env:
       TAG: ${{ github.sha }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
           cache-dependency-path: requirements*.txt
-      - uses: azure/setup-helm@v5
-      - uses: helm/kind-action@v1.15.2
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           version: v0.33.0
           config: k8s/kind/cluster.yaml
@@ -314,9 +317,13 @@ jobs:
             --set service.spec.type=NodePort --set deployment.replicas=1 --wait
           helm upgrade --install metrics-server metrics-server/metrics-server -n kube-system \
             --version 3.14.0 --set 'args={--kubelet-insecure-tls}' --wait
+      # Токен и имя — через env шага, а не подстановкой ${{ }} в текст скрипта.
       - name: Образы из GHCR в kind
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
           for image in api-sklearn api-onnx frontend; do
             docker pull "$REGISTRY/$image:$TAG"
             kind load docker-image --name credit-pd "$REGISTRY/$image:$TAG"
@@ -349,7 +356,7 @@ jobs:
           [ "$errors" -eq 0 ]
       - name: Отчёт мониторинга
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: staging-monitoring
           path: reports/monitoring/
@@ -366,8 +373,8 @@ jobs:
     needs: deploy-staging
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
@@ -381,7 +388,7 @@ jobs:
         run: |
           python -m src.monitoring.evidently_report \
             --scenarios baseline data_drift concept_drift --performance-windows
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: drift-report
           path: reports/drift/
@@ -396,11 +403,12 @@ jobs:
     environment: production
     env:
       TAG: ${{ github.sha }}
-      KUBE_CONFIG: ${{ secrets.KUBE_CONFIG_PROD }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Кластер подключён?
         id: cluster
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG_PROD }}
         run: |
           if [ -z "$KUBE_CONFIG" ]; then
             echo "::notice::Секрет KUBE_CONFIG_PROD не задан: кластер prod (terraform/envs/prod) не развёрнут, деплой пропущен."
@@ -411,6 +419,7 @@ jobs:
       - name: Деплой (rollout, smoke-тест, при ошибке — rollout undo)
         if: steps.cluster.outputs.ready == 'true'
         env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG_PROD }}
           API_KEY: ${{ secrets.PROD_API_KEY }}
           FRONTEND_PASSWORD: ${{ secrets.PROD_FRONTEND_PASSWORD }}
           INGRESS_URL: ${{ vars.PROD_INGRESS_URL }}
