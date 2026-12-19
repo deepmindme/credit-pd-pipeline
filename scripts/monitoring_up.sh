@@ -20,6 +20,8 @@ helm repo add grafana https://grafana.github.io/helm-charts >/dev/null
 helm repo update prometheus-community grafana >/dev/null
 
 kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
+# Собственные ServiceMonitor стека тоже должны пройти селектор namespace.
+kubectl label namespace monitoring credit-pd/monitoring=enabled --overwrite
 # Пароль Grafana генерируется один раз и в git не попадает.
 if ! kubectl -n monitoring get secret grafana-admin >/dev/null 2>&1; then
     kubectl -n monitoring create secret generic grafana-admin \

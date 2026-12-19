@@ -28,6 +28,18 @@ prometheus:
     serviceMonitorSelectorNilUsesHelmValues: false
     podMonitorSelectorNilUsesHelmValues: false
     ruleSelectorNilUsesHelmValues: false
+    # ...но только из namespace с меткой credit-pd/monitoring=enabled
+    # (monitoring и namespace приложения): правило или ServiceMonitor из
+    # чужого namespace не попадёт в Prometheus.
+    serviceMonitorNamespaceSelector:
+      matchLabels:
+        credit-pd/monitoring: enabled
+    podMonitorNamespaceSelector:
+      matchLabels:
+        credit-pd/monitoring: enabled
+    ruleNamespaceSelector:
+      matchLabels:
+        credit-pd/monitoring: enabled
     retention: 15d
     resources:
       requests:
@@ -92,7 +104,9 @@ grafana:
       enabled: true
       label: grafana_dashboard
       labelValue: "1"
-      searchNamespace: ALL
+      # Дашборды лежат только в monitoring; из других namespace не берём,
+      # чтобы чужой ConfigMap не мог подменить дашборд.
+      searchNamespace: monitoring
       folderAnnotation: grafana_folder
       provider:
         foldersFromFilesStructure: true

@@ -8,3 +8,5 @@ metadata:
   labels:
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
+    # Prometheus берёт ServiceMonitor и правила только из namespace с этой меткой.
+    credit-pd/monitoring: enabled

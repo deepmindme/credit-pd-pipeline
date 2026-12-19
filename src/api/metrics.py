@@ -139,6 +139,13 @@ _server_started = False
 def start_metrics_server(port: int) -> None:
     """HTTP-сервер prometheus_client в отдельном потоке; один на процесс."""
     global _server_started
-    if not _server_started:
+    if _server_started:
+        return
+    try:
         start_http_server(port)
-        _server_started = True
+    except OSError as err:
+        # Несколько воркеров uvicorn в одном контейнере: порт уже занял первый.
+        # В Kubernetes воркер один на под, так что это только локальный случай.
+        logging.getLogger("credit_pd.api").warning("Порт метрик %s занят: %s", port, err)
+        return
+    _server_started = True

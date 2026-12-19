@@ -8,6 +8,7 @@ namespace: monitoring
 
 resources:
   - alert-receiver.yaml
+  - networkpolicy.yaml
 
 # Без хэш-суффикса: сайдкары Grafana и Loki ищут ConfigMap по метке, а при
 # хэше после каждого изменения оставалась бы старая копия дашборда.

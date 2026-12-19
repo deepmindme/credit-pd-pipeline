@@ -3,8 +3,10 @@
 # оценка качества на свежих метках. Prometheus забирает их ServiceMonitor'ом.
 serviceMonitor:
   enabled: true
-  # Метки job/instance задаёт само задание, а не Pushgateway.
-  honorLabels: true
+  # honorLabels выключен: иначе любой, кто может писать в Pushgateway, выдал
+  # бы свои ряды за метрики API (job, namespace) и подделал алерт или
+  # проверку canary. Метки задания сохраняются как exported_job/exported_*.
+  honorLabels: false
 resources:
   requests:
     cpu: 10m

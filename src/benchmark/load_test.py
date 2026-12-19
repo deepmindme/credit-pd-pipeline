@@ -12,7 +12,7 @@ Locust работает на хосте вне контейнера и в лим
 Результат: reports/benchmark/load_test.csv.
 
 Запуск (нужен собранный образ, см. scripts/docker_build_run.sh):
-  python -m src.benchmark.load_test --image credit-pd-api:latest
+  python -m src.benchmark.load_test --image 'credit-pd-api:{backend}'
 """
 
 import argparse
@@ -42,8 +42,12 @@ def start_api(image: str, backend: str, cpus: int, memory: str) -> None:
             "--cpus", str(cpus), "--memory", memory,
             "-p", f"{PORT}:8000",
             "-e", f"MODEL_BACKEND={backend}",
-            image,
-            "uvicorn", "src.api.app:app", "--host", "0.0.0.0", "--port", "8000",
+            # Метрики Prometheus в бенчмарке не нужны, а при нескольких
+            # воркерах они спорили бы за один порт.
+            "-e", "METRICS_PORT=",
+            image.format(backend=backend),
+            # 0.0.0.0 — адрес внутри контейнера, иначе не работает проброс порта.
+            "uvicorn", "src.api.app:app", "--host", "0.0.0.0", "--port", "8000",  # nosec B104
             "--workers", str(cpus), "--no-access-log",
         ],
         check=True,
@@ -51,7 +55,9 @@ def start_api(image: str, backend: str, cpus: int, memory: str) -> None:
     )  # fmt: skip
     for _ in range(60):
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=1) as r:
+            # Адрес фиксированный (http://127.0.0.1), схемы file:// тут быть не может.
+            url = f"http://127.0.0.1:{PORT}/health"
+            with urllib.request.urlopen(url, timeout=1) as r:  # nosec B310
                 if r.status == 200:
                     return
         except OSError:
@@ -93,7 +99,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--image", default="credit-pd-api:latest")
+    parser.add_argument(
+        "--image",
+        default="credit-pd-api:{backend}",
+        help="образ; {backend} заменяется на sklearn или onnx (scripts/docker_build_run.sh)",
+    )
     parser.add_argument("--backends", nargs="+", default=["sklearn", "onnx"])
     parser.add_argument("--cpus", type=int, nargs="+", default=[1, 2, 4])
     parser.add_argument("--users", type=int, default=32)
