@@ -12,6 +12,7 @@ flowchart LR
         sec[security<br/>bandit, pip-audit, trivy]
         iac[iac<br/>terraform validate,<br/>kubeconform, promtool]
         drift[drift<br/>Evidently]
+        af[airflow<br/>тесты и импорт DAG]
     end
     checks --> build[build<br/>5 образов, trivy image,<br/>push в GHCR]
     build --> stg[deploy-staging<br/>kind, smoke, автооткат,<br/>трафик + PSI + 5xx]
@@ -29,6 +30,7 @@ flowchart LR
 | security | bandit (medium+), pip-audit по всем файлам требований, trivy fs (уязвимости и секреты), trivy config (Dockerfile, Kubernetes, Terraform, Helm values) | любая находка HIGH/CRITICAL |
 | iac | `terraform fmt` и `validate` трёх корней, сборка и kubeconform overlays и monitoring, `promtool check rules` | ошибка схемы или синтаксиса |
 | drift | тесты задания мониторинга; на чистых данных код 0, на сдвинутых — 2 | неверная реакция на дрифт |
+| airflow | тесты DAG'ов (расписания, Asset'ы, зависимости задач) и импорт без ошибок, своё окружение с constraints Airflow | ошибка импорта или структуры DAG |
 | build | многостадийная сборка `api-onnx`, `api-sklearn`, `frontend`, `trainer`, `drift-monitor`, кэш слоёв в GitHub Actions, trivy image | HIGH/CRITICAL с доступным исправлением |
 | deploy-staging | kind в раннере, Gateway API, Traefik, metrics-server, CRD Prometheus Operator; `scripts/deploy.sh staging <sha>`; тестовый трафик через Traefik: PSI скоров и отсутствие 5xx в логах | rollout или smoke-тест не прошли (тогда `rollout undo`), дрифт, ошибки 5xx |
 | monitor | полный отчёт Evidently (три сценария, окна качества), артефакт | — (отчёт для разбора) |

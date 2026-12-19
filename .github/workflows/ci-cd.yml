@@ -126,7 +126,7 @@ jobs:
       # установки и разрешения зависимостей.
       - name: pip-audit — известные уязвимости в зависимостях
         run: |
-          for f in requirements.txt requirements-dev.txt requirements-monitoring.txt frontend/requirements.txt; do
+          for f in requirements.txt requirements-dev.txt requirements-monitoring.txt requirements-airflow.txt frontend/requirements.txt; do
             echo "== $f"
             pip-audit -r "$f" --disable-pip --no-deps --progress-spinner off
           done
@@ -216,10 +216,36 @@ jobs:
           set -e
           [ "$code" -eq 2 ] || { echo "Ожидали код 2 (дрифт), получили $code"; exit 1; }
 
+  airflow:
+    name: DAG'и Airflow
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      # Своё окружение: версии сотен зависимостей Airflow фиксирует его constraints-файл.
+      - run: |
+          pip install -r requirements-airflow.txt \
+            -c https://raw.githubusercontent.com/apache/airflow/constraints-3.4.1/constraints-3.11.txt
+      # conftest.py импортирует sklearn и pandas, которых в этом окружении нет.
+      - name: Тесты DAG'ов (импорт, расписания, Asset'ы, зависимости задач)
+        run: pytest -q --noconftest tests/test_dags.py
+      - name: Импорт DAG'ов без ошибок
+        env:
+          AIRFLOW__CORE__DAGS_FOLDER: ${{ github.workspace }}/airflow/dags
+          AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+        run: |
+          export AIRFLOW_HOME="$RUNNER_TEMP/airflow"
+          airflow db migrate > /dev/null
+          errors=$(airflow dags list-import-errors -o plain)
+          echo "$errors"
+          grep -q "No data found" <<< "$errors"
+
   # ----------------------------------------------------------------- сборка
   build:
     name: Образ ${{ matrix.image }}
-    needs: [lint, test, dvc, security, iac, drift]
+    needs: [lint, test, dvc, security, iac, drift, airflow]
     runs-on: ubuntu-latest
     permissions:
       contents: read

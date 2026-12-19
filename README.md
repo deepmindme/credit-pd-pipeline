@@ -1,17 +1,146 @@
-# Пайплайн PD-модели для клиентов кредитных карт
+# Кредитный скоринг: промышленное развёртывание PD-модели с полным MLOps-циклом
 
 [![CI/CD](https://github.com/deepmindme/credit-pd-pipeline/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/deepmindme/credit-pd-pipeline/actions/workflows/ci-cd.yml)
 
-Итоговый проект по курсу «Автоматизация процессов разработки и тестирования моделей машинного
-обучения». Задача: автоматизировать весь жизненный цикл PD-модели (probability of default),
-которая оценивает вероятность того, что клиент кредитной карты допустит дефолт в следующем
-месяце. Цепочка выглядит так: проверка входящих данных → подготовка → обучение с подбором
-гиперпараметров → учёт экспериментов → версионирование → тесты в CI → REST API в Docker →
-мониторинг дрифта.
+Итоговый проект трека «Автоматизация процессов доставки и развертывания моделей машинного
+обучения». Модель вероятности дефолта (PD) клиентов кредитной карты, построенная в предыдущем
+проекте, доведена до промышленной эксплуатации: нейросеть в ONNX с оптимизацией и бенчмарками,
+инфраструктура в Yandex Cloud на Terraform, контейнеры и Kubernetes, CI/CD с проверками
+безопасности и деплоем staging/prod, мониторинг метрик и логов с алертами, отслеживание дрифта и
+A/B-тест двух моделей, автоматическое переобучение в Airflow.
 
 Датасет: [Default of Credit Card Clients](https://archive.ics.uci.edu/dataset/350/default+of+credit+card+clients)
-(UCI, 30 000 клиентов тайваньского банка, 2005 год; версия с
-[Kaggle](https://www.kaggle.com/datasets/uciml/default-of-credit-card-clients-dataset)).
+(UCI, 30 000 клиентов тайваньского банка, 2005 год).
+
+## Архитектура
+
+Две версии модели работают одновременно: **champion** — пайплайн sklearn (GradientBoosting,
+ROC-AUC 0.779 на test) и **challenger** — нейросеть в ONNX (ROC-AUC 0.774, одиночная заявка
+0.46 мс против 15.9 мс). Traefik делит между ними трафик (HTTPRoute с весами), Prometheus,
+Loki и Evidently следят за сервисом и моделью, Airflow переобучает модель по расписанию, по новым
+данным и по дрифту. Схемы и обоснование решений — [`docs/architecture.md`](docs/architecture.md).
+
+```mermaid
+flowchart LR
+    user([Клиент / специалист]) --> traefik[Traefik]
+    traefik --> fe[Frontend<br/>Streamlit]
+    traefik -->|веса A/B| champ[API champion<br/>sklearn]
+    traefik -->|веса A/B| chall[API challenger<br/>ONNX]
+    champ & chall --> prom[Prometheus / Loki<br/>Grafana, Alertmanager]
+    drift[Airflow: Evidently] -->|дрифт| retrain[Airflow: переобучение] --> mlflow[(MLflow Registry)]
+    gha[GitHub Actions] -->|образы, деплой| traefik
+```
+
+## Как требования итогового проекта закрыты
+
+| Этап (баллы) | Что сделано | Где | Доказательство |
+|---|---|---|---|
+| 1. Подготовка модели (5) | MLP на PyTorch, ONNX с препроцессингом в графе, скрипт валидации конвертации, INT8-квантизация и pruning, бенчмарки CPU/GPU и нагрузочный тест | [`src/nn/`](src/nn), [`src/benchmark/`](src/benchmark) | [`docs/benchmark.md`](docs/benchmark.md), [`reports/nn/`](reports/nn) |
+| 2. Cloud IaC (7) | Terraform для Yandex Cloud: модули VPC, Kubernetes, Storage, Monitoring; remote state в Object Storage с блокировкой в YDB; CPU- и GPU-группы узлов; security groups и Calico (NetworkPolicy) | [`terraform/`](terraform) | [`terraform/README.md`](terraform/README.md): fmt, validate, trivy |
+| 3. Контейнеризация и K8s (8) | многостадийные образы (api-onnx, api-sklearn, frontend, trainer, drift-monitor), DVC в образе; Deployment с rolling update, ConfigMap/Secret, Service, Ingress, HPA, PDB, NetworkPolicy | [`Dockerfile`](Dockerfile), [`frontend/`](frontend), [`k8s/`](k8s) | [`docs/kubernetes.md`](docs/kubernetes.md): проверка на kind (HPA 1→3, rolling update без ошибок) |
+| 4. CI/CD (5) | build → test → deploy → monitor; bandit, pip-audit, trivy; staging на kind с автооткатом, prod через ручное подтверждение; canary с автооткатом | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml), [`scripts/`](scripts) | [`docs/cicd.md`](docs/cicd.md) |
+| 5. Мониторинг (8) | Prometheus (приложение и инфраструктура), Grafana (3 дашборда), Loki + Alloy, 11 алертов по метрикам и логам, runbook | [`monitoring/`](monitoring), [`k8s/components/monitoring/`](k8s/components/monitoring) | [`docs/monitoring.md`](docs/monitoring.md), [`docs/runbook.md`](docs/runbook.md) |
+| 6. Дрифт и версии (7) | Evidently: data drift, concept drift, деградация качества по окнам; A/B champion/challenger; версии в MLflow Registry | [`src/monitoring/`](src/monitoring) | [`docs/drift_and_ab.md`](docs/drift_and_ab.md) |
+| 7. Автоматизация (5) | DAG'и Airflow: мониторинг дрифта, приём данных, переобучение по расписанию/данным/дрифту с quality gate; HPA и автоскейлинг групп узлов | [`airflow/`](airflow), [`src/models/registry.py`](src/models/registry.py) | [`docs/airflow.md`](docs/airflow.md) |
+| Документация (5) | архитектура, инструкции по развёртыванию, отчёты этапов | [`docs/`](docs) | этот README |
+
+Облачная инфраструктура описана кодом, но не разворачивалась: Terraform проверен `validate` и
+сканером безопасности. Всё, что работает внутри Kubernetes, проверено на локальном кластере kind;
+в документах этапов приведены команды и реально измеренные результаты.
+
+## Быстрый старт
+
+Нужны Python 3.11, Docker; для стенда — kind, kubectl, helm.
+
+```bash
+git clone https://github.com/deepmindme/credit-pd-pipeline.git
+cd credit-pd-pipeline
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install --no-deps --index-url https://download.pytorch.org/whl/cpu torch==2.16.0
+pip install -r requirements-dev.txt
+dvc pull            # данные и модели
+pytest              # тесты
+```
+
+Локальный стенд в Kubernetes (kind, 3 узла):
+
+```bash
+scripts/kind_up.sh          # кластер, Gateway API, Traefik, metrics-server, образы, деплой staging
+scripts/monitoring_up.sh    # Prometheus, Grafana, Alertmanager, Loki, Alloy, Pushgateway
+kubectl apply -k k8s/overlays/staging   # повторно — уже с ServiceMonitor и правилами
+
+curl -H 'Host: api.staging.credit-pd.local' -H 'X-API-Key: local-dev-key' \
+     -H 'Content-Type: application/json' -d @scripts/sample_request.json \
+     http://127.0.0.1:8080/predict
+kubectl -n monitoring port-forward svc/kps-grafana 3000:80      # Grafana
+PAUSE=60 scripts/canary.sh staging                              # canary challenger
+scripts/kind_up.sh --down                                       # удалить стенд
+```
+
+Мониторинг дрифта (своё окружение, Evidently несовместим с pandas 3):
+
+```bash
+python3.11 -m venv .venv-monitoring
+.venv-monitoring/bin/pip install -r requirements-monitoring.txt
+.venv-monitoring/bin/python -m src.monitoring.evidently_report \
+    --scenarios baseline data_drift concept_drift --performance-windows
+```
+
+Развёртывание в облаке — [`terraform/README.md`](terraform/README.md) (bootstrap state, затем
+`envs/staging` и `envs/prod`), после чего тот же `scripts/deploy.sh` с kubeconfig кластера.
+
+## Документация
+
+| Документ | Содержание |
+|---|---|
+| [`docs/architecture.md`](docs/architecture.md) | компоненты, потоки, жизненный цикл модели, принятые решения |
+| [`docs/benchmark.md`](docs/benchmark.md) | нейросеть, ONNX, оптимизация, бенчмарки CPU/GPU, нагрузочный тест |
+| [`terraform/README.md`](terraform/README.md) | инфраструктура Yandex Cloud, порядок развёртывания |
+| [`docs/kubernetes.md`](docs/kubernetes.md) | образы, манифесты, проверка на kind |
+| [`docs/cicd.md`](docs/cicd.md) | пайплайн, обработка ошибок, настройка репозитория |
+| [`docs/monitoring.md`](docs/monitoring.md) | метрики, логи, дашборды, алерты |
+| [`docs/runbook.md`](docs/runbook.md) | действия по каждому алерту |
+| [`docs/drift_and_ab.md`](docs/drift_and_ab.md) | Evidently, A/B-тест, canary, версии моделей |
+| [`docs/airflow.md`](docs/airflow.md) | DAG'и переобучения и мониторинга дрифта |
+
+## Структура
+
+```text
+├── .github/workflows/ci-cd.yml   # проверки, безопасность, сборка, staging, мониторинг, prod
+├── airflow/                      # DAG'и Airflow и values чарта
+├── data/                         # raw (DVC), processed, expectations (Great Expectations)
+├── docs/                         # отчёты этапов, runbook, архитектура, скриншоты
+├── frontend/                     # Streamlit и его Dockerfile
+├── k8s/
+│   ├── base/                     # Deployment, Service, Ingress, HPA, PDB, NetworkPolicy
+│   ├── components/               # ab-test (challenger + HTTPRoute), monitoring (ServiceMonitor, правила)
+│   ├── overlays/                 # staging, prod
+│   ├── platform/                 # values Traefik
+│   └── kind/                     # конфигурация локального кластера
+├── models/                       # модели (выходы DVC), nn/ — нейросеть и ONNX
+├── monitoring/                   # values стека мониторинга, дашборды, правила Loki
+├── notebooks/                    # EDA, анализ экспериментов
+├── reports/                      # метрики, графики, бенчмарки, дрифт, A/B
+├── scripts/                      # kind_up, deploy, canary, monitoring_up, publish_dvc_storage
+├── src/
+│   ├── api/                      # FastAPI, метрики Prometheus, JSON-логи
+│   ├── benchmark/                # бенчмарк инференса, нагрузочный тест
+│   ├── data/, features/, models/ # подготовка, признаки, обучение, реестр моделей
+│   ├── monitoring/               # PSI, Evidently, сценарии дрифта, A/B-анализ
+│   └── nn/                       # MLP, экспорт и проверка ONNX, оптимизация
+├── terraform/                    # bootstrap, modules (vpc, kubernetes, storage, monitoring), envs
+├── tests/
+├── Dockerfile                    # models → api-onnx, api-sklearn, trainer, drift-monitor
+├── dvc.yaml, dvc.lock, params.yaml
+└── requirements*.txt             # serving, api, основное, dev, monitoring, airflow
+```
+
+---
+
+## Основа: PD-модель
+
+Разделы ниже описывают модель и пайплайн её обучения, построенные в предыдущем проекте и
+используемые здесь без изменений: подготовка данных, признаки, эксперименты, DVC.
 
 ## Результат
 
@@ -36,7 +165,7 @@
   вероятность потом используют в расчёте резервов и ценообразовании.
 - В 10% клиентов с самой высокой PD попадает 31% всех дефолтов, в 30% — 63%.
 
-## Как требования задания закрыты в проекте
+### Требования базового проекта (пайплайн модели)
 
 | Требование | Где реализовано |
 |---|---|
@@ -54,65 +183,6 @@
 | Dockerfile, FastAPI `/predict`, скрипт запуска | [`Dockerfile`](Dockerfile), [`src/api/`](src/api), [`scripts/docker_build_run.sh`](scripts/docker_build_run.sh) |
 | Мониторинг дрифта (PSI) | [`src/monitoring/`](src/monitoring), отчёты в [`reports/monitoring/`](reports/monitoring) |
 | Презентация результатов | [`docs/presentation.pdf`](docs/presentation.pdf) |
-
-## Структура
-
-```text
-├── .github/workflows/ci-cd.yml   # линтинг, GE-валидация, тесты, DVC, Docker, мониторинг
-├── data/
-│   ├── raw/                      # исходный CSV (под DVC, в git только .dvc-файл)
-│   ├── processed/                # train/test после prepare (выход DVC)
-│   └── expectations/             # suite Great Expectations в JSON
-├── docs/benchmark.md             # нейросеть, ONNX, квантизация, бенчмарки CPU/GPU
-├── models/                       # model.joblib, метаданные, эталон для PSI (выходы DVC)
-│   └── nn/                       # сеть: mlp.pt, mlp*.onnx, препроцессор (выходы DVC)
-├── notebooks/
-│   ├── 01_eda.ipynb              # разведочный анализ и обоснование признаков
-│   └── 02_experiments_analysis.ipynb  # разбор экспериментов из MLflow
-├── reports/
-│   ├── figures/                  # ROC, PR, матрица ошибок, распределение скоров
-│   ├── eda/, mlflow/             # графики EDA, скриншоты MLflow UI и графики анализа
-│   ├── monitoring/               # отчёты PSI для двух сценариев
-│   ├── nn/                       # метрики сети, проверка ONNX, сравнение оптимизаций
-│   ├── benchmark/                # замеры инференса и нагрузочного теста, графики
-│   ├── metrics.json              # финальные метрики (dvc metrics show)
-│   └── experiments.csv           # сводка всех экспериментов
-├── scripts/
-│   ├── docker_build_run.sh       # сборка образа, запуск, проверка /predict
-│   └── publish_dvc_storage.sh    # публикация кэша DVC в ветку dvc-storage
-├── src/
-│   ├── config.py                 # пути, имена колонок, чтение params.yaml
-│   ├── data/                     # make_dataset.py, validation.py
-│   ├── features/                 # build_features.py (трансформер для Pipeline)
-│   ├── models/                   # pipeline, experiments, train, evaluate, predict, metrics
-│   ├── nn/                       # MLP, энкодер признаков на torch, экспорт и проверка ONNX
-│   ├── benchmark/                # бенчмарк инференса, нагрузочный тест (Locust)
-│   ├── api/                      # FastAPI: app.py, schemas.py
-│   └── monitoring/               # drift.py (PSI), simulate_traffic.py
-├── tests/                        # 96 тестов pytest
-├── dvc.yaml, dvc.lock, params.yaml
-├── Dockerfile, Makefile, pyproject.toml, .flake8
-└── requirements.txt, requirements-api.txt, requirements-dev.txt
-```
-
-## Быстрый старт
-
-Нужен Python 3.11 (на 3.13 пока не ставится Great Expectations). Docker нужен только для
-запуска образа.
-
-```bash
-git clone https://github.com/deepmindme/credit-pd-pipeline.git
-cd credit-pd-pipeline
-python3.11 -m venv .venv && source .venv/bin/activate
-pip install -r requirements-dev.txt
-
-dvc pull          # датасет, train/test, обученная модель (~6 МБ, без регистрации)
-pytest            # 96 тестов
-dvc repro         # пересобрать всё с нуля: ~7 минут на 12-ядерном ноутбуке
-```
-
-Частые команды собраны в [`Makefile`](Makefile): `make validate`, `make repro`, `make test`,
-`make lint`, `make api`, `make docker`, `make monitor`, `make mlflow-ui`.
 
 ## Данные и их валидация
 
@@ -252,20 +322,21 @@ data/raw/UCI_Credit_Card.csv.dvc
 
 ## API
 
-FastAPI-сервис ([`src/api/app.py`](src/api/app.py)), Swagger UI на `/docs`. По умолчанию
-сервис отдаёт прогнозы бустинга; с `MODEL_BACKEND=onnx` — нейросети в ONNX Runtime
-(путь к файлу задаёт `ONNX_MODEL_PATH`, см. раздел «Нейросеть и ONNX»).
+FastAPI-сервис ([`src/api/app.py`](src/api/app.py)), Swagger UI на `/docs`. Модель выбирает
+переменная `MODEL_BACKEND`: `sklearn` (champion) или `onnx` (challenger, нейросеть в ONNX Runtime
+без pandas и sklearn).
 
 | Метод | Путь | Что делает |
 |---|---|---|
 | GET | `/` | проверка, что сервис жив |
-| GET | `/health` | загружена ли модель, её версия и порог |
-| POST | `/predict` | один клиент → класс и вероятность дефолта |
-| POST | `/predict/batch` | до 1000 клиентов за запрос (используется в мониторинге) |
+| GET | `/health` | загружена ли модель, её версия и порог (503 без модели) |
+| POST | `/predict` | один клиент → класс, вероятность, порог, версия модели |
+| POST | `/predict/batch` | до 1000 клиентов за запрос |
 
 Входные поля описаны Pydantic-схемой с теми же допустимыми кодами и диапазонами, что и в GE
-suite. Запрос с возрастом 12 или `PAY_0 = 11` получит 422 ещё до модели. Если файла модели нет,
-сервис всё равно стартует, но `/health` отвечает 503, а `/predict` недоступен.
+suite: запрос с возрастом 12 получит 422 ещё до модели. Если задан `API_KEY`, запросы к модели
+требуют заголовок `X-API-Key`. Каждый ответ содержит `X-Request-ID`, тот же идентификатор есть в
+JSON-логе. Метрики Prometheus отдаются на отдельном порту `METRICS_PORT` (в образе 8001).
 
 ```bash
 uvicorn src.api.app:app --port 8000      # или: make api
@@ -275,92 +346,42 @@ curl -X POST http://127.0.0.1:8000/predict \
 ```
 
 ```json
-{"default_prediction": 1, "default_probability": 0.621562, "threshold": 0.276678}
+{"default_prediction": 1, "default_probability": 0.621562, "threshold": 0.276678, "model_version": "gradient_boosting_fe-v1"}
 ```
 
 ## Docker
 
 ```bash
-./scripts/docker_build_run.sh          # сборка, запуск, ожидание /health, пробный /predict
-./scripts/docker_build_run.sh --stop   # остановить контейнер
+./scripts/docker_build_run.sh                     # champion: сборка, запуск, проверка /predict
+TARGET=api-onnx ./scripts/docker_build_run.sh     # challenger
+./scripts/docker_build_run.sh --stop
 ```
 
-Образ собран на `python:3.11-slim` и предназначен для инференса: в нём только
-[`requirements-api.txt`](requirements-api.txt), код `src/` и модель, без MLflow и Great
-Expectations, поэтому он заметно легче. Сервис работает от непривилегированного пользователя,
-`HEALTHCHECK` опрашивает `/health`. Версии scikit-learn, numpy и pandas совпадают с окружением
-обучения, иначе joblib-модель может не загрузиться.
+Многостадийный [`Dockerfile`](Dockerfile): стадия `models` скачивает модели через DVC по хэшам
+из `dvc.lock`, отдельные стадии собирают виртуальные окружения, финальные образы получают только
+venv, код и модель и работают от непривилегированного пользователя. Образ ONNX весит 100 МБ в
+сжатом виде против 183 МБ у прежнего одностадийного образа. Подробности и замеры —
+[`docs/kubernetes.md`](docs/kubernetes.md).
 
-Проверка локально (Docker 29.9, macOS): образ занимает 743 МБ, контейнер через ~10 секунд
-переходит в статус `healthy`. Ответ на пример из `scripts/sample_request.json`:
+## Мониторинг дрифта (PSI)
 
-```text
-==> Жду готовности API. — готово
-{"status":"ok","model_loaded":true,"model_version":"gradient_boosting_fe-v1","threshold":0.27667814555166576}
-==> Пробный запрос к /predict
-{"default_prediction":1,"default_probability":0.621562,"threshold":0.276678}
-```
-
-Мониторинг через контейнер даёт те же цифры, что и в таблице ниже. Тот же сценарий на каждый
-push выполняет CI (job `docker`): собирает образ, поднимает контейнер, делает smoke-тест
-`/predict` и прогоняет мониторинг.
-
-## Мониторинг дрифта
-
-[`src/monitoring/simulate_traffic.py`](src/monitoring/simulate_traffic.py) имитирует поток новых
-заявок. Он берёт 2000 случайных клиентов из отложенной выборки, отправляет их в API пачками и
-считает **Population Stability Index** для распределения PD и для каждого из 23 входных признаков.
-Эталонные распределения строит стадия `evaluate` по train и сохраняет в
-`models/reference_profile.json`, так что скрипту не нужен доступ к обучающим данным.
-
-Шкала: PSI < 0.1 — стабильно, 0.1–0.25 — умеренный сдвиг, ≥ 0.25 — значимый дрифт. Признаки с
-небольшим числом значений (`PAY_x`, `EDUCATION`) считаются по категориям, новые категории
-учитываются отдельным бином.
+Первая версия мониторинга из базового проекта: [`src/monitoring/simulate_traffic.py`](src/monitoring/simulate_traffic.py)
+отправляет в API 2000 клиентов из отложенной выборки и считает **Population Stability Index** для
+PD и 23 признаков относительно эталона из train (`models/reference_profile.json`). В итоговом
+проекте он используется как проверка после деплоя в CI, а полноценный мониторинг дрифта и
+качества сделан на Evidently ([`docs/drift_and_ab.md`](docs/drift_and_ab.md)).
 
 | Сценарий | PSI скоров | Признаки с дрифтом | Средняя PD | ROC-AUC |
 |---|:-:|---|:-:|:-:|
 | `baseline` — данные как есть | 0.003 (stable) | — | 0.219 | 0.770 |
 | `drift` — портфель «помолодел», лимиты урезаны на 40%, у 35% клиентов выросли просрочки | 0.348 (significant) | `AGE`, `LIMIT_BAL`, `PAY_0…PAY_6` | 0.341 | 0.689 |
 
-<p align="center">
-  <img src="reports/monitoring/drift_score_shift.png" width="620">
-</p>
-
-```bash
-python -m src.monitoring.simulate_traffic --scenario baseline
-python -m src.monitoring.simulate_traffic --scenario drift --fail-on-drift   # код 2 при PSI ≥ 0.25
-```
-
-С флагом `--fail-on-drift` скрипт работает как гейт: в CI проверяется, что на чистом потоке
-дрифта нет, а на смещённом он обнаруживается. В сценарии `drift` метки остались от исходных
-клиентов, поэтому падение ROC-AUC здесь показывает рассогласование признаков и таргета, а не
-реальное качество модели на новом портфеле.
-
-## CI/CD
-
-[`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) запускается на каждый push и PR:
-
-1. **lint**: `black --check` и `flake8`;
-2. **test**: `dvc pull` датасета → **валидация Great Expectations** → `pytest` с покрытием;
-3. **dvc**: `dvc status` (закоммиченный `dvc.lock` соответствует коду и параметрам) и проверка,
-   что стадии `validate` и `prepare` воспроизводятся байт в байт;
-4. **docker** (после трёх предыдущих): сборка образа, запуск, smoke-тест `/predict`, мониторинг
-   PSI на чистом и смещённом потоке. Отчёты сохраняются как артефакты сборки.
-
 ## Тесты
 
-96 тестов в [`tests/`](tests): очистка и сплит данных, каждый новый признак на вручную
-посчитанных примерах, правила GE на 14 видах аномалий, метрики (включая KS и связь Gini с AUC),
-пайплайн (обработка пропусков и новых кодов, соответствие пространств поиска параметрам
-пайплайна), PSI и API (валидные и невалидные запросы, батч, сервис без модели). Есть и
-интеграционный тест обучения: маленький эксперимент проходит весь путь до MLflow (метрики,
-артефакты, вложенные runs, загрузка залогированной модели) во временном хранилище. Тесты API
-используют маленькую модель, обученную прямо в фикстуре, и не зависят от DVC.
-
-Для нейросети ([`tests/test_nn.py`](tests/test_nn.py)) проверяется, что энкодер признаков на
-torch совпадает с sklearn (включая незнакомые коды и возраст вне бинов), что ONNX-модель
-проходит проверку конвертации, а модель с чужими весами её не проходит, что квантизация и
-pruning сохраняют интерфейс, и что API работает с `MODEL_BACKEND=onnx`.
+115 тестов в основном окружении и ещё 21 в отдельных (17 тестов DAG'ов Airflow, 4 теста задания Evidently), всё в [`tests/`](tests): данные и признаки, правила Great Expectations на 14 видах
+аномалий, метрики, пайплайн, PSI, API (валидация, ключ API, метрики не на публичном порту,
+отсутствие pandas в пути ONNX), нейросеть и ONNX, A/B-анализ, реестр моделей. В основном окружении тесты Airflow и Evidently пропускаются, в CI
+они идут в отдельных задачах.
 
 ## Нейросеть и ONNX
 
@@ -390,18 +411,17 @@ python -m src.benchmark.inference --tag my_pc --threads 1   # бенчмарк �
 
 ## Ограничения и что можно улучшить
 
-- **Пол клиента** в модели оставлен, потому что признак есть в данных и в примере API из задания.
-  В реальном банке его, скорее всего, пришлось бы убрать из-за требований недискриминации
-  (IV у `SEX` и так меньше 0.01).
-- Порог выбран по F1, то есть промах по дефолту и ложная тревога считаются одинаково дорогими.
-  На практике порог подбирают по стоимости ошибок (потери при дефолте против упущенного дохода).
-- Данные за полгода 2005 года, поэтому проверить стабильность модели во времени (out-of-time)
-  нельзя: сплит случайный.
-- MLflow работает локально (sqlite). В команде его стоит вынести на tracking-сервер с общим
-  хранилищем артефактов.
-- DVC remote в ветке git — компромисс ради того, чтобы `dvc pull` работал без ключей. Он
-  только для чтения, требует публичного репозитория, и каждая новая версия модели навсегда
-  увеличивает размер клона. Для реальной работы remote стоит перенести в S3 или аналог.
+- Облачная инфраструктура не применялась: ошибки, видимые только API облака (квоты GPU, права
+  ролей), не отловлены. Kubernetes-часть проверена на kind.
+- Потока реальных заявок нет: дрифт, A/B и деградация качества показаны на сценариях,
+  построенных из отложенной выборки (`src/monitoring/scenarios.py`).
+- A/B на ~3000 заявках на ветку различает разницу ROC-AUC только порядка 0.03; для тонких
+  сравнений нужно больше трафика (см. `docs/drift_and_ab.md`).
+- **Пол клиента** в модели оставлен, потому что признак есть в данных; в реальном банке его,
+  скорее всего, пришлось бы убрать из-за требований недискриминации (IV у `SEX` меньше 0.01).
+- Порог выбран по F1; на практике его подбирают по стоимости ошибок вместе с риск-менеджментом.
+- DVC remote в ветке git — компромисс ради `dvc pull` без ключей; в облаке remote переносится в
+  бакет `dvc` из `terraform/modules/storage`.
 
 ## Источник данных
 
