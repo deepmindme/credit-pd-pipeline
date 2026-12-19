@@ -5,7 +5,9 @@
 #   ./scripts/docker_build_run.sh --stop   # остановить и удалить контейнер
 set -euo pipefail
 
-IMAGE="${IMAGE:-credit-pd-api:latest}"
+# Целевая стадия Dockerfile: api-sklearn (champion) или api-onnx (challenger).
+TARGET="${TARGET:-api-sklearn}"
+IMAGE="${IMAGE:-credit-pd-api:${TARGET#api-}}"
 CONTAINER="${CONTAINER:-credit-pd-api}"
 PORT="${PORT:-8000}"
 URL="http://127.0.0.1:${PORT}"
@@ -17,13 +19,16 @@ if [[ "${1:-}" == "--stop" ]]; then
     exit 0
 fi
 
-if [[ ! -f models/model.joblib ]]; then
-    echo "Нет models/model.joblib — пробую скачать из DVC remote"
-    dvc pull models/model.joblib models/model_meta.json
+# Модели образ берёт через DVC сам (стадия models). Если локальный кэш DVC
+# есть, отдаём его сборке, чтобы не зависеть от сети и от того, опубликована
+# ли уже ветка dvc-storage.
+BUILD_ARGS=(--target "$TARGET" -t "$IMAGE")
+if [[ -d .dvc/cache/files ]]; then
+    BUILD_ARGS+=(--build-context dvc-cache=.dvc/cache)
 fi
 
-echo "==> Сборка образа $IMAGE"
-docker build -t "$IMAGE" .
+echo "==> Сборка образа $IMAGE (стадия $TARGET)"
+docker build "${BUILD_ARGS[@]}" .
 
 echo "==> Запуск контейнера $CONTAINER на порту $PORT"
 docker rm -f "$CONTAINER" >/dev/null 2>&1 || true

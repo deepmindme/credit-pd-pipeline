@@ -1,3 +1,5 @@
+# Контекст сборки — только код и метаданные DVC. Модели приходят из DVC
+# (стадия models в Dockerfile), данные — при запуске trainer.
 .git
 .github
 .venv
@@ -6,10 +8,16 @@
 .pytest_cache
 **/__pycache__
 data
+models
 notebooks
 reports
 tests
 mlruns
 mlflow.db
-models/reference_profile.json
 *.md
+docs
+frontend
+k8s
+monitoring
+terraform
+airflow
