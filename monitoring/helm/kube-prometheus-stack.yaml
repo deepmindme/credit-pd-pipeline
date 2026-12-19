@@ -1,0 +1,120 @@
+# Prometheus, Alertmanager, Grafana, node-exporter и kube-state-metrics
+# (чарт prometheus-community/kube-prometheus-stack 96.9.0), namespace monitoring.
+# Установка — scripts/monitoring_up.sh.
+fullnameOverride: kps
+
+# В Managed Kubernetes компоненты control plane недоступны для сбора метрик,
+# поэтому их скрейпинг и правила к ним выключены.
+kubeEtcd:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeProxy:
+  enabled: false
+defaultRules:
+  rules:
+    etcd: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeControllerManager: false
+    kubeProxy: false
+
+prometheus:
+  prometheusSpec:
+    # Брать ServiceMonitor и PrometheusRule из всех namespace, а не только
+    # с меткой release этого чарта: правила приложения лежат рядом с ним.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    retention: 15d
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        memory: 1536Mi
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 10Gi
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+  config:
+    global:
+      resolve_timeout: 5m
+    route:
+      receiver: ml-oncall
+      group_by: ["alertname", "namespace", "severity"]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        # Watchdog всегда горит — это проверка, что цепочка алертов жива.
+        - receiver: "null"
+          matchers: ['alertname = "Watchdog"']
+        - receiver: "null"
+          matchers: ['alertname = "InfoInhibitor"']
+    inhibit_rules:
+      # Если сервис лежит целиком, алерты о его задержке и ошибках — шум.
+      - source_matchers: ['alertname = "CreditPdApiDown"']
+        target_matchers: ['alertname =~ "CreditPd.*"', 'alertname != "CreditPdApiDown"']
+        equal: ["namespace"]
+    receivers:
+      - name: "null"
+      # Дежурный канал команды. В стенде — webhook-приёмник alert-receiver
+      # (пишет полученные алерты в лог, см. monitoring/alert-receiver.yaml);
+      # в продакшене здесь telegram_configs с токеном бота из Secret.
+      - name: ml-oncall
+        webhook_configs:
+          - url: http://alert-receiver.monitoring.svc:8080/
+            send_resolved: true
+
+grafana:
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  defaultDashboardsTimezone: browser
+  # Дашборды — это код: ConfigMap с меткой grafana_dashboard из
+  # monitoring/dashboards подхватывает сайдкар, правки в UI не сохраняются.
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
+      folderAnnotation: grafana_folder
+      provider:
+        foldersFromFilesStructure: true
+  additionalDataSources:
+    - name: Loki
+      uid: loki
+      type: loki
+      access: proxy
+      url: http://loki.monitoring.svc:3100
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi

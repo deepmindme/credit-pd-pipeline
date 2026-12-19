@@ -1,0 +1,29 @@
+# Алерты по логам: их вычисляет ruler Loki и отправляет в Alertmanager.
+# Поля разбираются из JSON-строк API (src/api/metrics.py).
+groups:
+  - name: credit-pd.logs
+    rules:
+      - alert: CreditPdErrorLogs
+        expr: |
+          sum by (namespace) (count_over_time({app="credit-pd-api", level="ERROR"} [5m])) > 0
+        for: 1m
+        labels:
+          severity: warning
+          team: ml
+        annotations:
+          summary: "В логах API есть ошибки ({{ $value }} строк за 5 минут)"
+          description: "Записи уровня ERROR в {{ $labels.namespace }}: смотреть дашборд «Credit PD — логи»."
+          runbook_url: https://github.com/deepmindme/credit-pd-pipeline/blob/main/docs/runbook.md#creditpderrorlogs
+      - alert: CreditPdUnauthorizedBurst
+        # Много отказов по ключу подряд — либо клиент с устаревшим ключом,
+        # либо подбор ключа. Метрики этого не различают, логи — по request_id.
+        expr: |
+          sum by (namespace) (count_over_time({app="credit-pd-api"} | json | message="request" | status="401" [5m])) > 50
+        for: 2m
+        labels:
+          severity: warning
+          team: ml
+        annotations:
+          summary: "Всплеск ответов 401 ({{ $value }} за 5 минут)"
+          description: "Запросы с неверным X-API-Key в {{ $labels.namespace }}."
+          runbook_url: https://github.com/deepmindme/credit-pd-pipeline/blob/main/docs/runbook.md#creditpdunauthorizedburst

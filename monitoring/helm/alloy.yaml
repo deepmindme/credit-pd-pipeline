@@ -1,0 +1,73 @@
+# Grafana Alloy собирает логи подов и отправляет их в Loki (чарт grafana/alloy).
+# Promtail больше не развивается, его преемник — Alloy.
+#
+# DaemonSet: каждый экземпляр читает логи только подов своего узла (селектор
+# по spec.nodeName), иначе строки дублировались бы.
+controller:
+  type: daemonset
+
+alloy:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+  configMap:
+    content: |
+      discovery.kubernetes "pods" {
+        role = "pod"
+        selectors {
+          role  = "pod"
+          field = "spec.nodeName=" + coalesce(sys.env("HOSTNAME"), constants.hostname)
+        }
+      }
+
+      // Метки с низкой кардинальностью: по ним строятся запросы и алерты.
+      discovery.relabel "pods" {
+        targets = discovery.kubernetes.pods.targets
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          target_label  = "container"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+          target_label  = "app"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_credit_pd_track"]
+          target_label  = "track"
+        }
+      }
+
+      loki.source.kubernetes "pods" {
+        targets    = discovery.relabel.pods.output
+        forward_to = [loki.process.app.receiver]
+      }
+
+      // API пишет JSON-строки (src/api/metrics.py): уровень выносим в метку,
+      // остальные поля Loki разбирает при запросе через | json.
+      loki.process "app" {
+        stage.match {
+          selector = "{app=\"credit-pd-api\"}"
+          stage.json {
+            expressions = { level = "level" }
+          }
+          stage.labels {
+            values = { level = "" }
+          }
+        }
+        forward_to = [loki.write.default.receiver]
+      }
+
+      loki.write "default" {
+        endpoint {
+          url = "http://loki.monitoring.svc:3100/loki/api/v1/push"
+        }
+      }

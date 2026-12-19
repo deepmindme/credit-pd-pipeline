@@ -1,0 +1,146 @@
+# Правила Prometheus для сервиса скоринга. Метки job — имя Service
+# (credit-pd-api — champion, credit-pd-api-challenger — challenger).
+# Порядок разбора каждого алерта — docs/runbook.md.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: credit-pd
+  labels:
+    app.kubernetes.io/name: credit-pd-api
+spec:
+  groups:
+    - name: credit-pd.recording
+      interval: 30s
+      rules:
+        - record: credit_pd:requests:rate5m
+          expr: sum by (namespace, job, handler, status) (rate(http_requests_total[5m]))
+        - record: credit_pd:error_ratio:rate5m
+          expr: |
+            sum by (namespace, job) (rate(http_requests_total{status=~"5.."}[5m]))
+              /
+            sum by (namespace, job) (rate(http_requests_total[5m]))
+        - record: credit_pd:latency_p95:rate5m
+          expr: |
+            histogram_quantile(0.95,
+              sum by (namespace, job, le) (rate(http_request_duration_seconds_bucket{handler="/predict"}[5m])))
+        - record: credit_pd:mean_pd:rate1h
+          expr: |
+            sum by (namespace, model_version) (rate(pd_score_sum[1h]))
+              /
+            sum by (namespace, model_version) (rate(pd_score_count[1h]))
+        - record: credit_pd:default_share:rate1h
+          expr: |
+            sum by (namespace, model_version) (rate(pd_predictions_total{prediction="1"}[1h]))
+              /
+            sum by (namespace, model_version) (rate(pd_predictions_total[1h]))
+
+    - name: credit-pd.service
+      rules:
+        - alert: CreditPdApiDown
+          expr: kube_deployment_status_replicas_available{deployment=~"credit-pd-api.*"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            team: ml
+          annotations:
+            summary: "Нет ни одной готовой реплики {{ $labels.deployment }}"
+            description: "В {{ $labels.namespace }} у {{ $labels.deployment }} 0 доступных реплик дольше 2 минут."
+            runbook_url: https://github.com/deepmindme/credit-pd-pipeline/blob/main/docs/runbook.md#creditpdapidown
+        - alert: CreditPdModelNotLoaded
+          expr: max by (namespace, pod) (pd_model_loaded) == 0
+          for: 1m
+          labels:
+            severity: critical
+            team: ml
+          annotations:
+            summary: "Под {{ $labels.pod }} работает без модели"
+            description: "Сервис поднялся, но файл модели не загрузился; /predict отвечает 503."
+            runbook_url: https://github.com/deepmindme/credit-pd-pipeline/blob/main/docs/runbook.md#creditpdmodelnotloaded
+        - alert: CreditPdHighErrorRate
+          expr: credit_pd:error_ratio:rate5m > 0.02
+          for: 5m
+          labels:
+            severity: critical
+            team: ml
+          annotations:
+            summary: "Доля ошибок 5xx у {{ $labels.job }} — {{ $value | humanizePercentage }}"
+            description: "Больше 2 % запросов к {{ $labels.job }} в {{ $labels.namespace }} завершаются ошибкой сервера."
+            runbook_url: https://github.com/deepmindme/credit-pd-pipeline/blob/main/docs/runbook.md#creditpdhigherrorrate
+        - alert: CreditPdHighLatency
+          # По нагрузочному тесту p95 /predict — единицы миллисекунд;
+          # 100 мс означает перегрузку или проблемы узла.
+          expr: credit_pd:latency_p95:rate5m > 0.1
+          for: 10m
+          labels:
+            severity: warning
+            team: ml
+          annotations:
+            summary: "p95 задержки /predict у {{ $labels.job }} — {{ $value | humanizeDuration }}"
+            description: "95-й перцентиль времени ответа выше 100 мс дольше 10 минут."
+            runbook_url: https://github.com/deepmindme/credit-pd-pipeline/blob/main/docs/runbook.md#creditpdhighlatency
+        - alert: CreditPdPodRestarts
+          expr: increase(kube_pod_container_status_restarts_total{container="api", pod=~"credit-pd-api.*"}[15m]) > 2
+          labels:
+            severity: warning
+            team: ml
+          annotations:
+            summary: "Под {{ $labels.pod }} перезапускается"
+            description: "Больше двух перезапусков контейнера за 15 минут (OOM или проваленная liveness-проба)."
+            runbook_url: https://github.com/deepmindme/credit-pd-pipeline/blob/main/docs/runbook.md#creditpdpodrestarts
+        - alert: CreditPdHpaAtMax
+          expr: |
+            kube_horizontalpodautoscaler_status_current_replicas{horizontalpodautoscaler=~"credit-pd-api.*"}
+              >=
+            kube_horizontalpodautoscaler_spec_max_replicas{horizontalpodautoscaler=~"credit-pd-api.*"}
+          for: 15m
+          labels:
+            severity: warning
+            team: ml
+          annotations:
+            summary: "HPA {{ $labels.horizontalpodautoscaler }} упёрся в максимум реплик"
+            description: "Нагрузка выше расчётной: новых реплик HPA добавить не может."
+            runbook_url: https://github.com/deepmindme/credit-pd-pipeline/blob/main/docs/runbook.md#creditpdhpaatmax
+
+    - name: credit-pd.model
+      rules:
+        - alert: CreditPdScoreShift
+          # Онлайн-индикатор дрифта: средняя PD за час отличается от средней
+          # за неделю больше чем на 25 %. Срабатывает раньше офлайн-отчёта,
+          # но не говорит, что именно сдвинулось.
+          expr: |
+            (
+              abs(credit_pd:mean_pd:rate1h - avg_over_time(credit_pd:mean_pd:rate1h[7d]))
+                / avg_over_time(credit_pd:mean_pd:rate1h[7d]) > 0.25
+            )
+            and on (namespace, model_version)
+            sum by (namespace, model_version) (rate(pd_score_count[1h])) > 0.05
+          for: 30m
+          labels:
+            severity: warning
+            team: ml
+          annotations:
+            summary: "Средняя PD модели {{ $labels.model_version }} сместилась"
+            description: "Средняя PD за час отличается от недельной на {{ $value | humanizePercentage }}."
+            runbook_url: https://github.com/deepmindme/credit-pd-pipeline/blob/main/docs/runbook.md#creditpdscoreshift
+        # Метрики ниже публикует задание мониторинга дрифта (Evidently) через
+        # Pushgateway: src/monitoring/evidently_report.py.
+        - alert: CreditPdDataDrift
+          expr: credit_pd_dataset_drift == 1
+          labels:
+            severity: warning
+            team: ml
+          annotations:
+            summary: "Evidently обнаружил дрифт данных ({{ $value }})"
+            description: "Доля признаков с дрифтом превысила порог; запущено переобучение (Airflow)."
+            runbook_url: https://github.com/deepmindme/credit-pd-pipeline/blob/main/docs/runbook.md#creditpddatadrift
+        - alert: CreditPdPerformanceDecay
+          # У окон есть метка window, у порога меток нет: сравниваем «каждое
+          # окно с единственным порогом» через on() group_left.
+          expr: credit_pd_window_roc_auc < on() group_left() credit_pd_roc_auc_floor
+          labels:
+            severity: critical
+            team: ml
+          annotations:
+            summary: "ROC-AUC окна {{ $labels.window }} — {{ $value | printf \"%.3f\" }}"
+            description: "Качество модели ниже допустимого порога: возможен concept drift."
+            runbook_url: https://github.com/deepmindme/credit-pd-pipeline/blob/main/docs/runbook.md#creditpdperformancedecay

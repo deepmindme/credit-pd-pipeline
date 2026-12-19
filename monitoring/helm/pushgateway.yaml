@@ -1,0 +1,11 @@
+# Pushgateway (чарт prometheus-community/prometheus-pushgateway 3.11.2):
+# сюда публикуют результаты пакетные задания — отчёт Evidently о дрифте и
+# оценка качества на свежих метках. Prometheus забирает их ServiceMonitor'ом.
+serviceMonitor:
+  enabled: true
+  # Метки job/instance задаёт само задание, а не Pushgateway.
+  honorLabels: true
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi

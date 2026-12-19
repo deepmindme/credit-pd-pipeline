@@ -5,3 +5,4 @@ kind: Component
 
 resources:
   - servicemonitor.yaml
+  - prometheusrule.yaml

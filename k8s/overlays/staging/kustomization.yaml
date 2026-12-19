@@ -12,6 +12,7 @@ resources:
 
 components:
   - ../../components/ab-test
+  - ../../components/monitoring
 
 configMapGenerator:
   - name: credit-pd-config
