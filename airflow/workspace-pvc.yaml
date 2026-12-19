@@ -1,0 +1,22 @@
+# Рабочая копия репозитория для задач KubernetesPodOperator (режим
+# CREDIT_PD_EXECUTION=kubernetes): git clone, кэш DVC, data/, models/,
+# reports/ и mlflow.db. Поды одного запуска сменяют друг друга и видят
+# результаты предыдущих шагов, как в локальном режиме.
+#
+# ReadWriteOnce достаточно на одном узле (kind) или если поды попадают на
+# один узел. В многоузловом кластере нужен ReadWriteMany (NFS, CephFS) или
+# правило affinity, иначе под на другом узле не сможет примонтировать том.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: credit-pd-workspace
+  namespace: airflow
+  labels:
+    app.kubernetes.io/part-of: credit-pd
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      # Данные ~3 МБ на версию, модели и артефакты MLflow — десятки МБ на
+      # переобучение; запас на историю версий в кэше DVC.
+      storage: 10Gi

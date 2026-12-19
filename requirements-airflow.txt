@@ -1,0 +1,15 @@
+# Окружение Airflow (DAG'и переобучения и мониторинга дрифта, airflow/dags).
+# Ставится в отдельный venv: у Airflow сотни зависимостей со своими пинами,
+# и вместе с основным окружением (pandas 3, mlflow, torch) они не уживаются.
+# Версии зависимостей фиксирует официальный constraints-файл:
+#
+#   python3.11 -m venv .venv-airflow
+#   .venv-airflow/bin/pip install -r requirements-airflow.txt \
+#       -c https://raw.githubusercontent.com/apache/airflow/constraints-3.4.1/constraints-3.11.txt
+#
+# Сами задачи (dvc repro, MLflow, Evidently) этот venv не использует: в режиме
+# local они вызывают .venv и .venv-monitoring репозитория, в режиме
+# kubernetes работают в образах trainer и drift-monitor.
+apache-airflow==3.4.1
+apache-airflow-providers-cncf-kubernetes==12.0.0
+pytest==9.1.1

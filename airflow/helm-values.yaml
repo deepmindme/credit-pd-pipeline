@@ -1,0 +1,134 @@
+# Airflow в Kubernetes: values официального чарта apache-airflow/airflow
+# (проверялись на версии чарта 1.22.0). Порядок установки, включая создание
+# секретов, — в docs/airflow.md, раздел «Kubernetes».
+#
+# Секретов в файле нет: пароль базы, ключ Fernet, ключи API и JWT берутся из
+# Secret, созданных до установки (иначе чарт подставил бы пароль postgres по
+# умолчанию, а ключи генерировал бы заново при каждом helm upgrade).
+# Пользователь UI тоже создаётся отдельно, со случайным паролем.
+#
+# Сам Airflow только планирует задачи: обучение и отчёты Evidently идут в
+# отдельных подах KubernetesPodOperator (образы trainer и drift-monitor),
+# поэтому компонентам Airflow хватает небольших ресурсов.
+
+defaultAirflowTag: "3.4.1"
+airflowVersion: "3.4.1"
+
+# Каждая задача — отдельный под воркера, который живёт, пока идёт задача.
+# Постоянных Celery-воркеров и Redis не нужно, а простаивающий кластер
+# ничего не потребляет.
+executor: KubernetesExecutor
+redis:
+  enabled: false
+
+# Воркер запускает поды KubernetesPodOperator в своём namespace: чарт выдаёт
+# его сервисному аккаунту права на pods (create/get/delete, логи).
+allowPodLaunching: true
+
+# DAG'и берутся из этого же репозитория: sidecar git-sync раз в минуту
+# подтягивает ветку main, в dags_folder попадает только airflow/dags.
+dags:
+  gitSync:
+    enabled: true
+    repo: https://github.com/deepmindme/credit-pd-pipeline.git
+    branch: main
+    ref: main
+    rev: HEAD
+    depth: 1
+    subPath: airflow/dags
+    period: 60s
+
+# Настройки DAG'ов (airflow/dags/credit_pd/common.py). Переменные окружения
+# AIRFLOW_VAR_* Airflow читает как Variables, причём раньше базы: режим
+# исполнения известен уже при разборе DAG'а, без обращения к метаданным.
+env:
+  - name: AIRFLOW_VAR_CREDIT_PD_EXECUTION
+    value: kubernetes
+  # Тег образов trainer и drift-monitor; CI публикует их с тегом SHA коммита.
+  - name: AIRFLOW_VAR_CREDIT_PD_IMAGE_TAG
+    value: latest
+  # Пока публикация выключена, переобучение только обновляет MLflow.
+  - name: AIRFLOW_VAR_CREDIT_PD_PUBLISH
+    value: "false"
+  # Pushgateway из scripts/monitoring_up.sh; NetworkPolicy в monitoring/
+  # пропускает к нему трафик из namespace airflow.
+  - name: AIRFLOW_VAR_CREDIT_PD_PUSHGATEWAY
+    value: http://pushgateway-prometheus-pushgateway.monitoring:9091
+
+# Токен GitHub для workflow_dispatch (задача trigger_deploy выполняется в
+# воркере, а не в поде trainer). optional: без секрета компоненты Airflow
+# всё равно стартуют, упадёт только сама публикация.
+extraEnv: |
+  - name: AIRFLOW_VAR_CREDIT_PD_GITHUB_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: credit-pd-github
+        key: token
+        optional: true
+
+# Под воркера только запускает под с задачей и ждёт его, поэтому ресурсы
+# минимальные. Ресурсы самих задач заданы в DAG'ах (RESOURCES в common.py).
+workers:
+  resources:
+    requests:
+      cpu: 200m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+
+scheduler:
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+
+dagProcessor:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+
+apiServer:
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1Gi
+    limits:
+      memory: 2Gi
+
+triggerer:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+
+# Встроенный PostgreSQL удобен для стенда (kind). Пароль — из Secret
+# credit-pd-airflow-postgresql (ключ postgres-password), строка подключения
+# Airflow — из credit-pd-airflow-metadata (ключ connection). В облаке
+# достаточно postgresql.enabled=false: строка в том же Secret укажет на
+# управляемую базу.
+postgresql:
+  enabled: true
+  auth:
+    existingSecret: credit-pd-airflow-postgresql
+
+data:
+  metadataSecretName: credit-pd-airflow-metadata
+
+# Fernet шифрует пароли Connections и Variables в базе: если ключ сменится,
+# сохранённые секреты станет нечем расшифровать. Ключи API-сервера и JWT
+# общие для всех реплик и компонентов, поэтому тоже фиксированы в Secret.
+fernetKeySecretName: credit-pd-airflow-fernet-key
+apiSecretKeySecretName: credit-pd-airflow-api-secret-key
+jwtSecretName: credit-pd-airflow-jwt-secret
+
+# Пользователь UI создаётся командой из docs/airflow.md: иначе чарт завёл бы
+# admin с паролем из values.
+createUserJob:
+  enabled: false
