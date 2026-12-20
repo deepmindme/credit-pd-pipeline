@@ -6,9 +6,10 @@
 Grafana, Loki и Airflow. Рядом с кластером создаются бакеты для DVC и MLflow, Container
 Registry и дашборд.
 
-Конфигурацию я не применял: `terraform plan` и `apply` не запускались, ресурсы в облаке не
-создавались. Проверено то, что можно проверить локально: форматирование, `validate` с
-реальной схемой провайдера и статический анализ trivy (раздел «Что проверено»).
+Конфигурация проверена локально (форматирование, `validate` с реальной схемой провайдера,
+trivy) и один раз применена в облаке: `bootstrap` и `envs/staging` подняты, на кластере прогнаны
+приложение, мониторинг и нагрузка, затем всё удалено `destroy`. Отчёт —
+[`docs/cloud_test.md`](../docs/cloud_test.md).
 
 ## Структура
 
@@ -121,6 +122,7 @@ State bootstrap остаётся локальным файлом и содерж
 ```bash
 cd terraform/envs/staging
 cp terraform.tfvars.example terraform.tfvars   # cloud_id, folder_id, allowed_cidrs
+# allowed_cidrs — IPv4 с маской /32: curl -4 -s https://ifconfig.me
 
 # Ключ для backend s3 (state и блокировки)
 export AWS_ACCESS_KEY_ID=$(terraform -chdir=../../bootstrap output -raw state_access_key_id)
@@ -177,10 +179,52 @@ Yandex Cloud у trivy практически нет, так что чистый 
 Kubernetes. Без фильтра по уровню trivy находит две проверки DynamoDB у таблицы блокировок
 (PITR и ключ KMS). Для YDB они неприменимы, у ресурса стоят `trivy:ignore` с объяснением.
 
+**Применение в облаке** (20.12.2026, подробно в [`docs/cloud_test.md`](../docs/cloud_test.md)):
+`bootstrap` — 19 ресурсов, `envs/staging` — 32 ресурса, `apply` около 12 минут (мастер 9 мин 20 с,
+группа узлов 2 мин 9 с). После нагрузки, автомасштабирования и всех проверок `plan` показал
+`No changes`. Реальный `apply` нашёл три ошибки, которые `validate` пропускает:
+
+- бакетам нужен явный `folder_id`: при работе по IAM-токену провайдер не берёт каталог из своих
+  настроек, и Object Storage отвечает `400 BadRequest`;
+- SA Terraform нужна роль `vpc.gateways.user`, без неё таблица маршрутов не может ссылаться на
+  NAT-шлюз (`Permission denied to use gateway`);
+- пустой `filter {}` в `lifecycle_rule` API не сохраняет, и каждый `plan` предлагал изменить бакет.
+
+Перед применением квоты Compute Cloud в `ru-central1-a` пришлось поднять (у нового облака было
+2 vCPU и 20 ГБ HDD на зону); запрос через `yc quota-manager quota-request create` одобрился сразу.
+
+## Удаление
+
+`destroy` не знает о ресурсах, которые создаёт сам Kubernetes: сетевой балансировщик Service
+Traefik и диски PVC (Prometheus, Loki). Их нужно убрать до `destroy`, иначе они останутся в
+каталоге и будут тарифицироваться:
+
+```bash
+kubectl delete ns credit-pd-staging
+helm -n monitoring uninstall kps loki alloy pushgateway
+kubectl -n monitoring delete pvc --all
+helm -n traefik uninstall traefik
+yc load-balancer network-load-balancer list   # должно быть пусто
+yc compute disk list                          # не должно быть дисков k8s-csi-*
+
+cd terraform/envs/staging && terraform destroy
+```
+
+Bootstrap защищён от случайного удаления, поэтому перед его `destroy` нужно:
+
+- удалить из бакета state все объекты вместе со старыми версиями (`force_destroy = false`,
+  включено версионирование);
+- снять защиту с KMS-ключа state и базы YDB:
+  `yc kms symmetric-key update --id <id> --no-deletion-protection`,
+  `yc ydb database update --id <id> --deletion-protection=false`.
+
+Если запустить `destroy` до снятия защиты, он успеет удалить статический ключ SA, которым
+настроен провайдер `aws`, и повторный запуск упадёт на настройке провайдера; оставшиеся ресурсы
+тогда удаляются через `terraform destroy -target=…`.
+
 ## Что не делалось
 
-- `terraform plan` и `apply` не запускались, поэтому ошибки, видимые только API облака
-  (квоты, недоступная в зоне платформа, конфликт CIDR, права ролей), не отловлены.
-- Список ролей SA Terraform составлен по документации и не проверялся реальным `apply`.
-- Запросы на дашборде написаны по справочнику метрик Managed Kubernetes, но в интерфейсе
+- `envs/prod` (региональный мастер, узлы в двух зонах) и GPU-группа в облаке не применялись:
+  квота на GPU в новом облаке нулевая.
+- Запросы на дашборде Monium написаны по справочнику метрик Managed Kubernetes, но в интерфейсе
   Monium я их не открывал.

@@ -36,17 +36,20 @@ flowchart LR
 | Этап (баллы) | Что сделано | Где | Доказательство |
 |---|---|---|---|
 | 1. Подготовка модели (5) | MLP на PyTorch, ONNX с препроцессингом в графе, скрипт валидации конвертации, INT8-квантизация и pruning, бенчмарки CPU/GPU и нагрузочный тест | [`src/nn/`](src/nn), [`src/benchmark/`](src/benchmark) | [`docs/benchmark.md`](docs/benchmark.md), [`reports/nn/`](reports/nn) |
-| 2. Cloud IaC (7) | Terraform для Yandex Cloud: модули VPC, Kubernetes, Storage, Monitoring; remote state в Object Storage с блокировкой в YDB; CPU- и GPU-группы узлов; security groups и Calico (NetworkPolicy) | [`terraform/`](terraform) | [`terraform/README.md`](terraform/README.md): fmt, validate, trivy |
-| 3. Контейнеризация и K8s (8) | многостадийные образы (api-onnx, api-sklearn, frontend, trainer, drift-monitor), DVC в образе; Deployment с rolling update, ConfigMap/Secret, Service, Ingress, HPA, PDB, NetworkPolicy | [`Dockerfile`](Dockerfile), [`frontend/`](frontend), [`k8s/`](k8s) | [`docs/kubernetes.md`](docs/kubernetes.md): проверка на kind (HPA 1→3, rolling update без ошибок) |
+| 2. Cloud IaC (7) | Terraform для Yandex Cloud: модули VPC, Kubernetes, Storage, Monitoring; remote state в Object Storage с блокировкой в YDB; CPU- и GPU-группы узлов; security groups и Calico (NetworkPolicy) | [`terraform/`](terraform) | [`terraform/README.md`](terraform/README.md): fmt, validate, trivy; [`docs/cloud_test.md`](docs/cloud_test.md): apply и destroy в Yandex Cloud |
+| 3. Контейнеризация и K8s (8) | многостадийные образы (api-onnx, api-sklearn, frontend, trainer, drift-monitor), DVC в образе; Deployment с rolling update, ConfigMap/Secret, Service, Ingress, HPA, PDB, NetworkPolicy | [`Dockerfile`](Dockerfile), [`frontend/`](frontend), [`k8s/`](k8s) | [`docs/kubernetes.md`](docs/kubernetes.md): проверка на kind; [`docs/cloud_test.md`](docs/cloud_test.md): HPA до 10 подов и второй узел от cluster-autoscaler в облаке |
 | 4. CI/CD (5) | build → test → deploy → monitor; bandit, pip-audit, trivy; staging на kind с автооткатом, prod через ручное подтверждение; canary с автооткатом | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml), [`scripts/`](scripts) | [`docs/cicd.md`](docs/cicd.md) |
 | 5. Мониторинг (8) | Prometheus (приложение и инфраструктура), Grafana (3 дашборда), Loki + Alloy, 11 алертов по метрикам и логам, runbook | [`monitoring/`](monitoring), [`k8s/components/monitoring/`](k8s/components/monitoring) | [`docs/monitoring.md`](docs/monitoring.md), [`docs/runbook.md`](docs/runbook.md) |
 | 6. Дрифт и версии (7) | Evidently: data drift, concept drift, деградация качества по окнам; A/B champion/challenger; версии в MLflow Registry | [`src/monitoring/`](src/monitoring) | [`docs/drift_and_ab.md`](docs/drift_and_ab.md) |
 | 7. Автоматизация (5) | DAG'и Airflow: мониторинг дрифта, приём данных, переобучение по расписанию/данным/дрифту с quality gate; HPA и автоскейлинг групп узлов | [`airflow/`](airflow), [`src/models/registry.py`](src/models/registry.py) | [`docs/airflow.md`](docs/airflow.md) |
 | Документация (5) | архитектура, инструкции по развёртыванию, отчёты этапов | [`docs/`](docs) | этот README |
 
-Облачная инфраструктура описана кодом, но не разворачивалась: Terraform проверен `validate` и
-сканером безопасности. Всё, что работает внутри Kubernetes, проверено на локальном кластере kind;
-в документах этапов приведены команды и реально измеренные результаты.
+Всё, что работает внутри Kubernetes, проверено на локальном кластере kind, а затем один раз в
+Yandex Cloud: окружение `staging` поднято Terraform из этого репозитория, на нём прогнаны
+приложение, мониторинг, нагрузка с автомасштабированием узлов, canary и задание Evidently, после
+чего всё удалено ([`docs/cloud_test.md`](docs/cloud_test.md)). Реальный `apply` нашёл три ошибки
+в Terraform и одну в настройке uvicorn, все исправлены. В документах этапов приведены команды и
+реально измеренные результаты.
 
 ## Быстрый старт
 
@@ -96,6 +99,7 @@ python3.11 -m venv .venv-monitoring
 | [`docs/architecture.md`](docs/architecture.md) | компоненты, потоки, жизненный цикл модели, принятые решения |
 | [`docs/benchmark.md`](docs/benchmark.md) | нейросеть, ONNX, оптимизация, бенчмарки CPU/GPU, нагрузочный тест |
 | [`terraform/README.md`](terraform/README.md) | инфраструктура Yandex Cloud, порядок развёртывания |
+| [`docs/cloud_test.md`](docs/cloud_test.md) | проверка в Yandex Cloud: apply, нагрузка, автомасштабирование, алерты, destroy |
 | [`docs/kubernetes.md`](docs/kubernetes.md) | образы, манифесты, проверка на kind |
 | [`docs/cicd.md`](docs/cicd.md) | пайплайн, обработка ошибок, настройка репозитория |
 | [`docs/monitoring.md`](docs/monitoring.md) | метрики, логи, дашборды, алерты |
@@ -411,8 +415,10 @@ python -m src.benchmark.inference --tag my_pc --threads 1   # бенчмарк �
 
 ## Ограничения и что можно улучшить
 
-- Облачная инфраструктура не применялась: ошибки, видимые только API облака (квоты GPU, права
-  ролей), не отловлены. Kubernetes-часть проверена на kind.
+- В облаке проверялось только окружение `staging` и без GPU: квота на GPU в новом облаке нулевая.
+  `envs/prod` (региональный мастер, две зоны) прошёл `validate`, но не `apply`. Сетевой
+  балансировщик Traefik из моей сети недоступен, хотя открывается из других стран, поэтому
+  облачные проверки шли через `kubectl port-forward` (подробности в `docs/cloud_test.md`).
 - Потока реальных заявок нет: дрифт, A/B и деградация качества показаны на сценариях,
   построенных из отложенной выборки (`src/monitoring/scenarios.py`).
 - A/B на ~3000 заявках на ветку различает разницу ROC-AUC только порядка 0.03; для тонких
