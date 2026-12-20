@@ -21,7 +21,10 @@ resource "yandex_kms_symmetric_key" "storage" {
 resource "yandex_storage_bucket" "this" {
   for_each = local.buckets
 
-  bucket        = each.value
+  bucket = each.value
+  # Terraform работает по IAM-токену SA, а в этом режиме каталог бакета нужно
+  # указывать явно (см. bootstrap).
+  folder_id     = var.folder_id
   force_destroy = var.force_destroy
   max_size      = var.bucket_max_size_gb > 0 ? var.bucket_max_size_gb * 1024 * 1024 * 1024 : null
   tags          = merge(var.labels, { purpose = each.key })
@@ -51,8 +54,6 @@ resource "yandex_storage_bucket" "this" {
   lifecycle_rule {
     id      = "cleanup-old-versions"
     enabled = true
-
-    filter {}
 
     noncurrent_version_expiration {
       days = var.noncurrent_version_days

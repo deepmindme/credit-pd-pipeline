@@ -24,6 +24,9 @@ variable "terraform_sa_roles" {
   type        = list(string)
   default = [
     "vpc.admin",
+    # vpc.admin не даёт права ссылаться на NAT-шлюз из таблицы маршрутов:
+    # без этой роли apply падает с «Permission denied to use gateway».
+    "vpc.gateways.user",
     "k8s.admin",
     "iam.serviceAccounts.admin",
     "kms.admin",

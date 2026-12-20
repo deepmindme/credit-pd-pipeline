@@ -60,7 +60,10 @@ resource "yandex_kms_symmetric_key_iam_member" "terraform_state" {
 # В state окружений лежат идентификаторы и сертификаты кластера, поэтому бакет
 # закрыт от анонимного доступа, зашифрован KMS и хранит версии.
 resource "yandex_storage_bucket" "state" {
-  bucket        = "${local.name_prefix}-tfstate-${var.folder_id}"
+  bucket = "${local.name_prefix}-tfstate-${var.folder_id}"
+  # При работе по IAM-токену (а не статическому ключу) каталог бакета провайдер
+  # из своих настроек не берёт: без folder_id API отвечает 400 BadRequest.
+  folder_id     = var.folder_id
   force_destroy = false
   tags          = local.labels
 
@@ -86,8 +89,6 @@ resource "yandex_storage_bucket" "state" {
   lifecycle_rule {
     id      = "expire-old-state-versions"
     enabled = true
-
-    filter {}
 
     noncurrent_version_expiration {
       days = var.state_noncurrent_version_days
