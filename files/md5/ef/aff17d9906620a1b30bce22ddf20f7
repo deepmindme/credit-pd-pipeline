@@ -1,0 +1,51 @@
+{
+  "experiment": "mlp_fe",
+  "mlflow_run_id": "f0b41aeb97bc44fe994607814003d5be",
+  "threshold": 0.32394829392433167,
+  "cv_roc_auc_mean": 0.7840477830806221,
+  "cv_roc_auc_std": 0.009035766459690195,
+  "best_params": {
+    "log_amounts": true,
+    "hidden": [
+      128,
+      64
+    ],
+    "dropout": 0.3
+  },
+  "model_config": {
+    "n_features": 45,
+    "hidden": [
+      128,
+      64
+    ],
+    "dropout": 0.3
+  },
+  "best_epoch": 17,
+  "features": [
+    "LIMIT_BAL",
+    "SEX",
+    "EDUCATION",
+    "MARRIAGE",
+    "AGE",
+    "PAY_0",
+    "PAY_2",
+    "PAY_3",
+    "PAY_4",
+    "PAY_5",
+    "PAY_6",
+    "BILL_AMT1",
+    "BILL_AMT2",
+    "BILL_AMT3",
+    "BILL_AMT4",
+    "BILL_AMT5",
+    "BILL_AMT6",
+    "PAY_AMT1",
+    "PAY_AMT2",
+    "PAY_AMT3",
+    "PAY_AMT4",
+    "PAY_AMT5",
+    "PAY_AMT6"
+  ],
+  "torch_version": "2.16.0",
+  "trained_at": "2026-12-18T11:08:48+00:00"
+}
