@@ -77,7 +77,11 @@ EXPOSE 8000 8001
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"
 # Access-лог uvicorn выключен: каждую строку пишет middleware в JSON.
-CMD ["uvicorn", "src.api.app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+# Keep-alive дольше, чем Traefik держит простаивающее соединение с бэкендом
+# (90 с): с умолчанием uvicorn в 5 с Traefik иногда отправлял запрос в уже
+# закрываемое соединение и отдавал 502 (10 из 123 837 под нагрузкой в облаке).
+CMD ["uvicorn", "src.api.app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", \
+     "--timeout-keep-alive", "100"]
 
 FROM runtime AS api-onnx
 COPY --from=venv-onnx /opt/venv /opt/venv
