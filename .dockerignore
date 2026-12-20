@@ -3,6 +3,7 @@
 .git
 .github
 .venv
+.venv-*
 .dvc/cache
 .dvc/tmp
 .pytest_cache

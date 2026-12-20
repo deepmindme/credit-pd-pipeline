@@ -108,7 +108,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 MPLCONFIGDIR=/tmp
 WORKDIR /repo
 COPY requirements-monitoring.txt .
-RUN pip install -r requirements-monitoring.txt dvc==3.67.1
+# Как и в рантайме API, после установки убираем pip, setuptools и wheel.
+RUN pip install -r requirements-monitoring.txt dvc==3.67.1 \
+    && python -m pip uninstall -y -q pip setuptools wheel
 RUN useradd --create-home --uid 10001 monitor
 COPY --chown=10001 . .
 USER 10001
@@ -129,7 +131,8 @@ COPY requirements-serving.txt requirements-api.txt requirements.txt ./
 # (почему не --extra-index-url — см. requirements.txt).
 RUN pip install --no-deps --index-url https://download.pytorch.org/whl/cpu \
         "$(grep '^torch==' requirements.txt)" \
-    && pip install -r requirements.txt
+    && pip install -r requirements.txt \
+    && python -m pip uninstall -y -q pip setuptools wheel
 RUN useradd --create-home --uid 10001 trainer
 COPY --chown=10001 . .
 USER 10001
